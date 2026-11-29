@@ -6,7 +6,7 @@ Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org
 
 ## Status
 
-Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) is in progress: the training code is ready and tested, first GPU run pending.
+Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) is in progress: the smoke test passed on a Kaggle T4 and the first full run is under way. The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
 
 | Phase | What | Status |
 |---|---|---|
@@ -15,7 +15,7 @@ Phases 0 and 1 are done: a baseline evaluation and two execution-verified traini
 | 1b | DuckDB-specific examples (`LIST`/`STRUCT` columns, `QUALIFY`, dates) | Done |
 | 2 | Fine-tune a small model (LoRA / SFT) | In progress |
 | 3 | RL with execution-based rewards | Planned |
-| 4 | Hugging Face Space demo + CI/CD | Planned |
+| 4 | Hugging Face Space demo + CI/CD | Planned (CI done) |
 
 ## Training data: Spider-DuckDB
 
