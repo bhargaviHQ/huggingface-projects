@@ -1,0 +1,81 @@
+# Roadmap and progress
+
+Where duckdb-text2sql stands, what comes next, and what the current results do and do not show. The [README](README.md) explains how each part works; this file tracks the plan.
+
+Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by execution: its SQL has to run and return the right rows, not just look similar to a reference query.
+
+## Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Evaluation harness and baseline | Done |
+| 1a | Spider converted to DuckDB, verified by execution | Done |
+| 1b | DuckDB-specific synthetic examples | Done |
+| 2 | LoRA fine-tuning (SFT) | In progress |
+| 3 | Reinforcement learning with execution rewards | Planned |
+| 4 | Hugging Face Space demo and release | Planned (CI done) |
+
+### Phase 0: evaluation harness and baseline (done)
+
+- 50 hand-written questions over 4 deterministic DuckDB databases (ecommerce, flights, hr, web), in `evals/baseline_v0.jsonl`.
+- Scoring by execution: column order is ignored, numbers are compared to 2 decimals, row order counts only when the question asks for it.
+- Baseline, Qwen3.5 GGUF Q4_K_M on CPU with thinking off: 0.8B 30%, 2B 50%, 4B 88%. The small models fail most on DuckDB features such as `LIST` columns.
+
+### Phase 1a: Spider-DuckDB (done)
+
+- Spider's SQLite queries transpiled to DuckDB and kept only when both engines return the same result on the same data.
+- 6,339 train and 919 validation examples, published as [bhargavis/spider-duckdb](https://huggingface.co/datasets/bhargavis/spider-duckdb).
+
+### Phase 1b: DuckDB-specific examples (done)
+
+- Template-generated questions over 4 new databases with `LIST`, `STRUCT` and list-of-struct columns. Each target query is checked against a second query written another way; ties and trivial results are rejected.
+- 342 train and 193 validation examples. The validation database (`repos`) is never used for training.
+- Published as [bhargavis/duckdb-text2sql-synth](https://huggingface.co/datasets/bhargavis/duckdb-text2sql-synth).
+
+### Phase 2: LoRA fine-tuning (in progress)
+
+Done:
+- Training script `src/text2sql/sft.py`: LoRA (r=16) on Qwen3.5-0.8B, loss on answer tokens only, the synthetic set repeated 4 times in a mix of about 7,700 examples.
+- Kaggle notebook for a free T4 GPU, with a 10-step smoke test before the full run.
+- Model tests on a tiny random model, run in CI.
+- Smoke test passed on Kaggle (about 4.8 s per optimizer step).
+
+Next:
+- [ ] First full run: 2 epochs, then base vs fine-tuned on the baseline set, synthetic validation and 300 Spider validation questions
+- [ ] Error analysis: which question types improved, and how the remaining answers fail (SQL error, wrong result)
+- [ ] Model card for the adapter
+- [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
+
+### Phase 3: reinforcement learning with execution rewards (planned)
+
+- [ ] Reward function built on the existing comparison code: correct result, runs but wrong, does not run
+- [ ] GRPO-style training starting from the phase 2 adapter
+- [ ] Size the run from phase 2 timings; sampling several answers per question is the main cost on a T4
+- [ ] Compare against phase 2 on the same evaluation sets
+
+### Phase 4: demo and release (planned)
+
+- [x] GitHub Actions: test suite and model tests on every pull request
+- [ ] Hugging Face Space: pick or upload a DuckDB database, ask a question, see the SQL and its result
+- [ ] Release checks for the Space and dataset cards
+- [ ] Write-up: method, results, and what did not work
+
+## Known limitations
+
+These affect how the results should be read.
+
+- The hand-written evaluation set has 50 questions, so one question is 2 points. Spider validation (300 questions) and synthetic validation (193) are the steadier numbers.
+- Results come from a single training run with one seed; run-to-run variation is not measured yet.
+- Synthetic questions come from templates. Synthetic validation uses the same templates on a new schema, so it partly measures familiarity with the phrasing. The hand-written set is the better test of transfer.
+- The phase 0 baseline used 4-bit GGUF models on CPU, while the fine-tuning notebook evaluates in full precision on GPU. Base and fine-tuned are compared in the same setup, but not directly with the phase 0 numbers. The GGUF step in phase 2 closes this gap.
+- Hyperparameters are reasonable defaults, not tuned.
+
+## Log
+
+| Date | Milestone |
+|---|---|
+| 2026-11-27 | Evaluation harness and baseline for Qwen3.5 0.8B, 2B and 4B |
+| 2026-11-28 | Spider-DuckDB pipeline; dataset published |
+| 2026-11-28 | DuckDB-specific synthetic examples |
+| 2026-11-28 | LoRA training script and Kaggle notebook |
+| 2026-11-29 | CI on GitHub Actions; synthetic dataset published; Kaggle smoke test passed, first full run started |
