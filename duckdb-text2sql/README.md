@@ -1,5 +1,7 @@
 # duckdb-text2sql
 
+[![tests](https://github.com/bhargaviHQ/huggingface-projects/actions/workflows/duckdb-text2sql.yml/badge.svg)](https://github.com/bhargaviHQ/huggingface-projects/actions/workflows/duckdb-text2sql.yml)
+
 Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org): ask a question in English, get DuckDB SQL that actually runs and returns the right answer, locally.
 
 ## Status
