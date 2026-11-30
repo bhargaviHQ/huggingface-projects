@@ -39,12 +39,15 @@ Done:
 - Kaggle notebook for a free T4 GPU, with a 10-step smoke test before the full run.
 - Model tests on a tiny random model, run in CI.
 - Smoke test passed on Kaggle (about 4.8 s per optimizer step).
+- First full run (2 epochs, about 80 minutes on a T4). Execution accuracy, base to fine-tuned: hand-written 30.0% to 56.0%, Spider validation 31.0% to 62.7%, DuckDB-specific validation 3.1% to 89.1%. Adapter in [bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora) (private for now).
+- Error analysis (`src/text2sql/analyze_sft.py`): most of the gain is SQL that runs. Hard questions did not improve, because the model copied Spider's style (`T1`/`T2` aliases, no CTEs, fewer window functions) and drops per-group ranking. Answers with `T1`/`T2` aliases are right 35% of the time.
+- Model card for the adapter (`model_cards/`).
 
 Next:
-- [ ] First full run: 2 epochs, then base vs fine-tuned on the baseline set, synthetic validation and 300 Spider validation questions
-- [ ] Error analysis: which question types improved, and how the remaining answers fail (SQL error, wrong result)
-- [ ] Model card for the adapter
+- [ ] Run 2, data changes aimed at the error analysis: rewrite Spider's `T1`/`T2` aliases into readable ones and re-verify by execution; add more "top N per group" and tie-breaking examples; train 1 epoch instead of 2
+- [ ] Compare run 2 with run 1 on the same evaluation sets, including hard questions separately
 - [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
+- [ ] Decide whether to make the adapter public
 
 ### Phase 3: reinforcement learning with execution rewards (planned)
 
@@ -78,4 +81,4 @@ These affect how the results should be read.
 | 2026-11-28 | Spider-DuckDB pipeline; dataset published |
 | 2026-11-28 | DuckDB-specific synthetic examples |
 | 2026-11-28 | LoRA training script and Kaggle notebook |
-| 2026-11-29 | CI on GitHub Actions; synthetic dataset published; Kaggle smoke test passed, first full run started |
+| 2026-11-29 | CI on GitHub Actions; synthetic dataset published; first LoRA run: Spider validation 31% to 63%, hand-written 30% to 56% |
