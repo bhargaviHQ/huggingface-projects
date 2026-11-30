@@ -43,7 +43,7 @@ curl -LO https://huggingface.co/datasets/HAL-9001/spider-databases/resolve/main/
 unzip -q spider_data.zip 'spider_data/database/*' spider_data/train_spider.json spider_data/dev.json
 cd ../..
 uv run python -m text2sql.spider   # about 6 minutes; writes data/processed/spider_duckdb/
-uv run python -m text2sql.hub      # assembles data/hf/spider-duckdb/ for the Hub
+uv run python -m text2sql.hub spider   # assembles data/hf/spider-duckdb/ for the Hub
 ```
 
 The mirrored `spider_data.zip` was checked against the official Spider questions ([xlangai/spider](https://huggingface.co/datasets/xlangai/spider)): all 7,000 train and 1,034 dev rows are identical.
@@ -65,10 +65,11 @@ Each template has a target query that uses a DuckDB feature and a second query t
 Features covered: `list_contains`, `list_has_all`/`list_has_any`, `len`, `unnest` (in `SELECT` and as a lateral join), `list_filter` and `list_transform` with lambdas, `LIST` of `STRUCT` columns, struct field access, `QUALIFY`, `arg_max`/`arg_min`, `FILTER`, `GROUP BY ALL`, `* EXCLUDE`, `list(... ORDER BY ...)`, `lag` and running totals, `date_trunc`, `date_diff`, `dayname` and other date functions. Lambdas use the `lambda x: ...` syntax, because DuckDB 2.0 rejects the older `x -> ...` form by default.
 
 ```bash
-uv run python -m text2sql.synth   # about 30 seconds; writes data/processed/duckdb_synth/
+uv run python -m text2sql.synth       # about 30 seconds; writes data/processed/duckdb_synth/
+uv run python -m text2sql.hub synth    # assembles data/hf/duckdb-text2sql-synth/ for the Hub
 ```
 
-The set is small next to Spider-DuckDB, so it will be upsampled when the two are mixed for fine-tuning.
+Published as [bhargavis/duckdb-text2sql-synth](https://huggingface.co/datasets/bhargavis/duckdb-text2sql-synth), with the card in [`dataset_cards/duckdb-text2sql-synth.md`](dataset_cards/duckdb-text2sql-synth.md). The set is small next to Spider-DuckDB, so fine-tuning repeats it 4 times in the training mix.
 
 ## Fine-tuning
 
