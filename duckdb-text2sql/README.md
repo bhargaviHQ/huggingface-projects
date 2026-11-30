@@ -6,7 +6,7 @@ Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org
 
 ## Status
 
-Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) is in progress: the smoke test passed on a Kaggle T4 and the first full run is under way. The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
+Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) is in progress: the first LoRA run roughly doubled execution accuracy on unseen databases (Spider validation 31% to 63%, hand-written questions 30% to 56%); see [Fine-tuning results](#fine-tuning-results). The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
 
 | Phase | What | Status |
 |---|---|---|
@@ -87,6 +87,26 @@ The code is tested on CPU with a tiny randomly initialised Qwen3.5. The tests ch
 uv run --with torch==2.11.0 --with transformers==5.23.0 --with peft==0.21.3 --with accelerate \
     pytest tests/test_sft_model.py
 ```
+
+### Fine-tuning results
+
+First run: 2 epochs on a Kaggle T4, about 80 minutes of training. The adapter is [bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora) (private for now). Base and fine-tuned are scored in the same setup; none of the evaluation databases were used for training.
+
+| Evaluation set | Questions | Base | Fine-tuned |
+|---|---|---|---|
+| Hand-written baseline (4 databases) | 50 | 30.0% | 56.0% |
+| Spider-DuckDB validation (20 databases) | 300 | 31.0% | 62.7% |
+| DuckDB-specific validation (`repos`) | 193 | 3.1% | 89.1% |
+
+What changed, from `python -m text2sql.analyze_sft` on the predictions file:
+
+- **Most of the gain is SQL that runs.** Queries failing with an error dropped from 124 to 59 on Spider validation and from 22 to 10 on the baseline set. The `web` database, which has `LIST` columns, went from 8% to 67%; easy questions from 58% to 100%.
+- **Hard questions did not improve** (2 of 13, then 1 of 13). The model copied the style of Spider's reference SQL: 138 of its 543 answers use `T1`/`T2` aliases (the base model used none), CTEs disappeared, and window functions became rarer. Questions such as "the top 3 per department" now often get a plain `ORDER BY` instead of a per-group ranking.
+- **The aliases cost accuracy.** Answers with `T1`/`T2` aliases are right 35% of the time (49 of 138); most remaining errors are a column attached to the wrong alias.
+- **The DuckDB-specific score is optimistic**: its questions come from the same templates as training, on a new schema.
+- The training loss fell sharply at the start of epoch 2, a sign of memorization.
+
+The next run targets these with data changes: readable aliases in the Spider SQL (re-verified by execution), more per-group ranking examples, and one epoch. Details in [ROADMAP.md](ROADMAP.md).
 
 ## How evaluation works
 

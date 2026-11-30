@@ -4,7 +4,7 @@ ML projects built with the Hugging Face ecosystem (Transformers, TRL, PEFT, Data
 
 | Project | Description | Status |
 |---|---|---|
-| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a Space demo. | In progress (phase 2: fine-tuning). [Roadmap](duckdb-text2sql/ROADMAP.md) |
+| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a Space demo. | In progress (phase 2: first fine-tuned model roughly doubles accuracy on unseen databases). [Roadmap](duckdb-text2sql/ROADMAP.md) |
 
 ## Conventions
 
