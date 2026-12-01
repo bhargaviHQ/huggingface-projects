@@ -62,10 +62,12 @@ Each template has a target query that uses a DuckDB feature and a second query t
 | | train | validation |
 |---|---|---|
 | Databases | music, recipes, iot | repos (unseen schema) |
-| Candidates | 366 | 200 |
-| Kept | 342 | 193 |
-| Rejected: tie | 19 | 5 |
+| Candidates | 435 | 227 |
+| Kept | 408 | 220 |
+| Rejected: tie | 22 | 5 |
 | Rejected: zero or empty result | 5 | 2 |
+
+Version 2 added two ranking families after the first fine-tuned model failed on per-group questions: top or bottom N per group with an explicit tie-breaker (`top_n_tiebreak`, often through a join to name the group), and "which Y has the most X in each group" (`count_rank`). Their check queries count better-ranked rows with a correlated subquery instead of using a window function. Together they add 66 train and 27 validation examples.
 
 Features covered: `list_contains`, `list_has_all`/`list_has_any`, `len`, `unnest` (in `SELECT` and as a lateral join), `list_filter` and `list_transform` with lambdas, `LIST` of `STRUCT` columns, struct field access, `QUALIFY`, `arg_max`/`arg_min`, `FILTER`, `GROUP BY ALL`, `* EXCLUDE`, `list(... ORDER BY ...)`, `lag` and running totals, `date_trunc`, `date_diff`, `dayname` and other date functions. Lambdas use the `lambda x: ...` syntax, because DuckDB 2.0 rejects the older `x -> ...` form by default.
 
