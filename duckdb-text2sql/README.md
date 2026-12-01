@@ -24,7 +24,7 @@ Phases 0 and 1 are done: a baseline evaluation and two execution-verified traini
 | | train | validation |
 |---|---|---|
 | Spider examples | 7,000 | 1,034 |
-| Kept after execution check | 6,339 (90.6%) | 919 (88.9%) |
+| Kept after execution check | 6,195 (88.5%) | 895 (86.6%) |
 
 A plain sqlglot transpile kept only 4,515 train examples (64.5%). Most of the gap came from SQLite behaviour that DuckDB rejects or treats differently, fixed in the query AST before transpiling:
 
@@ -34,6 +34,11 @@ A plain sqlglot transpile kept only 4,515 train examples (64.5%). Most of the ga
 - integer division, which needs column types to transpile correctly
 
 Each fix is still checked by execution, so a wrong rewrite cannot slip in. A bug in an early version of the `GROUP BY` fix was caught this way: the rewritten queries returned different results and were rejected.
+
+Version 2 of the dataset made two more changes after the first fine-tuning run:
+
+- **Ties at a `LIMIT` are rejected.** In `ORDER BY count(*) DESC LIMIT 1` with two rows tied for first, SQLite and DuckDB can return different rows, and DuckDB can even change its pick between runs. In version 1 about 50 such examples flipped between kept and rejected from one build to the next. Now the pipeline checks whether the last kept row ties with the first dropped one and rejects the example if so (116 train, 23 validation), and it runs DuckDB single-threaded, so two builds are byte-identical. This also showed that the type-aware transpile had never rescued anything for a type reason: 35 of the 38 examples credited to it were ties that happened to match.
+- **`T1`/`T2` aliases are replaced with table names** (`src/text2sql/aliases.py`), re-verified by execution (2,332 train and 344 validation queries). The first fine-tuned model copied Spider's aliases and then often attached a column to the wrong one.
 
 Spider's databases are not in this repo. To rebuild:
 

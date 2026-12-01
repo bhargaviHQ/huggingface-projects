@@ -68,6 +68,7 @@ def stats_table(report: dict) -> str:
         ("  via plain transpile", lambda r: r["verified_by_method"].get("plain", 0)),
         ("  via type-aware transpile", lambda r: r["verified_by_method"].get("typed", 0)
                                                  + r["verified_by_method"].get("qualified", 0)),
+        ("Rejected: tie at a LIMIT", lambda r: r["status"].get("tie", 0)),
         ("Rejected: result mismatch", lambda r: r["status"].get("mismatch", 0)),
         ("Rejected: empty result", lambda r: r["status"].get("empty_result", 0)),
         ("Rejected: DuckDB error", lambda r: r["status"].get("duckdb_error", 0)),
@@ -77,7 +78,8 @@ def stats_table(report: dict) -> str:
     out = _table("", [(label, get(report["train"]), get(report["validation"])) for label, get in rows])
     rewrites = [(f"`{k}`", report["train"]["verified_with_rewrite"].get(k, 0),
                  report["validation"]["verified_with_rewrite"].get(k, 0))
-                for k in ("double_quoted_string", "bare_group_by_column", "like_to_ilike")]
+                for k in ("double_quoted_string", "bare_group_by_column", "like_to_ilike",
+                          "readable_aliases")]
     return out + "\n\n" + _table("Rewrite applied (kept examples)", rewrites)
 
 
