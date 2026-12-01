@@ -123,6 +123,11 @@ Queries use the `lambda x: ...` syntax, which DuckDB 1.3 introduced and DuckDB 2
 - Agreement between two queries shows they answer the question the same way on this data. It does not prove both are right for every possible database.
 - Coverage is uneven: list membership and date filters have many examples, while some features (`EXCLUDE`, `list_aggregate`) have one or two. The validation database has no list-of-struct column, so that feature is only in train.
 
+## Versions
+
+- **v2** (2026-11-30): two ranking families, added after the first fine-tuned model failed on per-group questions. `top_n_tiebreak`: top or bottom 1 to 3 per group with an explicit tie-breaker, often joining a parent table to name the group. `count_rank`: "for each X, which Y has the most rows", ties broken by Y. Their check queries count better-ranked rows with a correlated subquery instead of a window function. 408 train and 220 validation examples.
+- **v1** (2026-11-29): first release, 342 train and 193 validation examples.
+
 ## License
 
 MIT, the same as the code that generates it.

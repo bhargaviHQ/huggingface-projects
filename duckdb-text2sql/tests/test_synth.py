@@ -6,7 +6,16 @@ from text2sql.synth_dbs import BUILDERS as SYNTH_DBS, build_all
 
 # families whose target query picks one row where several can tie; only these may mismatch
 TIE_FAMILIES = {"unnest_top", "hour_top", "busiest_date", "arg_max", "top_n_per_group",
-                "qualify_latest", "struct_list_top"}
+                "qualify_latest", "struct_list_top",
+                "top_n_tiebreak"}  # only when the tie-breaker itself ties (same reviewer, same rating)
+
+
+def test_ranking_families_cover_every_database(built):
+    _, cands = built
+    for fam in ("top_n_tiebreak", "count_rank"):
+        ok = [c for c in cands if c.family == fam and c.status == "verified"]
+        assert {c.db_id for c in ok} == set(SYNTH_DBS), fam
+        assert all("QUALIFY" in c.sql and "QUALIFY" not in c.check_sql for c in ok), fam
 
 
 @pytest.fixture(scope="module")

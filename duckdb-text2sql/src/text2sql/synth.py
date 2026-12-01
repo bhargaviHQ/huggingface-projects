@@ -142,6 +142,25 @@ class ArgMax:  # per group, the row with the highest/lowest value
     high_desc: str  # "longest"
     low_desc: str   # "shortest"
     ent: str
+    # optional: the group column is a foreign key; name the group from its parent table instead
+    parent: str | None = None        # "artists"
+    parent_pk: str | None = None     # "artist_id"
+    parent_label: str | None = None  # "name"
+    parent_label_desc: str | None = None  # "artist name"
+    ret_order: str = "alphabetically"  # how the tie-breaker sorts: "earliest first" for times
+
+
+@dataclass(frozen=True)
+class CountRank:  # per group, the item with the most rows (ties broken by the item)
+    from_sql: str    # FROM clause, may join: "plays JOIN listeners USING (listener_id)"
+    group: str       # "listeners.country"
+    group_desc: str  # "country"
+    group_ret: str   # "country"
+    item: str        # "listeners.username"
+    item_desc: str   # "listener"
+    item_ret: str    # "username"
+    ent: str         # "plays"
+    tie_desc: str    # "username alphabetically"
 
 
 @dataclass(frozen=True)
@@ -180,7 +199,17 @@ META: dict[str, dict[str, list]] = {
         "argmax": [ArgMax("tracks", "artist_id", "artist", "title", "title", "duration_s",
                           "longest", "shortest", "tracks"),
                    ArgMax("artists", "country", "country", "name", "name", "formed_year",
-                          "most recently formed", "oldest", "artists")],
+                          "most recently formed", "oldest", "artists"),
+                   ArgMax("tracks", "artist_id", "artist", "title", "title", "duration_s",
+                          "longest", "shortest", "tracks", "artists", "artist_id", "name", "artist name")],
+        "count_rank": [CountRank("plays JOIN listeners USING (listener_id)", "listeners.country", "country",
+                                 "country", "listeners.username", "listener", "username", "plays",
+                                 "username alphabetically"),
+                       CountRank("plays", "device", "device", "device", "track_id", "track", "track id", "plays",
+                                 "track id, lowest first"),
+                       CountRank("plays JOIN tracks USING (track_id) JOIN artists USING (artist_id)",
+                                 "listener_id", "listener", "listener id", "artists.name", "artist", "artist name",
+                                 "plays", "artist name alphabetically")],
         "filtered": [Filtered("plays", "device", "device", "seconds_played < 30",
                               "lasted under 30 seconds", "plays"),
                      Filtered("tracks", "artist_id", "artist", "explicit", "are explicit", "tracks")],
@@ -196,7 +225,14 @@ META: dict[str, dict[str, list]] = {
         "argmax": [ArgMax("recipes", "cuisine", "cuisine", "name", "name", "prep_minutes",
                           "slowest to prepare", "quickest to prepare", "recipes"),
                    ArgMax("recipes", "chef", "chef", "name", "name", "servings",
-                          "largest (by servings)", "smallest (by servings)", "recipes")],
+                          "largest (by servings)", "smallest (by servings)", "recipes"),
+                   ArgMax("reviews", "recipe_id", "recipe", "reviewer", "reviewer", "rating",
+                          "highest rated", "lowest rated", "reviews", "recipes", "recipe_id", "name", "recipe name")],
+        "count_rank": [CountRank("reviews JOIN recipes USING (recipe_id)", "recipes.cuisine", "cuisine", "cuisine",
+                                 "reviews.reviewer", "reviewer", "reviewer", "reviews",
+                                 "reviewer name alphabetically"),
+                       CountRank("reviews JOIN recipes USING (recipe_id)", "recipes.chef", "chef", "chef",
+                                 "reviews.rating", "rating", "rating", "reviews", "rating, lowest first")],
         "filtered": [Filtered("reviews", "recipe_id", "recipe", "rating = 5", "gave 5 stars", "reviews"),
                      Filtered("recipes", "cuisine", "cuisine", "prep_minutes <= 30",
                               "take 30 minutes or less", "recipes")],
@@ -214,7 +250,15 @@ META: dict[str, dict[str, list]] = {
         "latest": [Latest("readings", "device_id", "device", "ts", "temperature", "temperature", "reading"),
                    Latest("alerts", "device_id", "device", "raised_at", "severity", "severity", "alert")],
         "argmax": [ArgMax("readings", "device_id", "device", "ts", "time", "temperature",
-                          "hottest", "coldest", "readings")],
+                          "hottest", "coldest", "readings", ret_order="earliest first"),
+                   ArgMax("readings", "device_id", "device", "ts", "time", "humidity",
+                          "most humid", "least humid", "readings", "devices", "device_id", "name", "device name",
+                          ret_order="earliest first")],
+        "count_rank": [CountRank("alerts JOIN devices USING (device_id)", "alerts.severity", "severity",
+                                 "severity", "devices.name", "device", "device name", "alerts",
+                                 "device name alphabetically"),
+                       CountRank("alerts JOIN devices USING (device_id)", "devices.location.site", "site", "site",
+                                 "devices.model", "device model", "model", "alerts", "model alphabetically")],
         "filtered": [Filtered("alerts", "severity", "severity", "resolved_at IS NULL",
                               "are still unresolved", "alerts"),
                      Filtered("readings", "device_id", "device", "temperature > 25",
@@ -237,7 +281,18 @@ META: dict[str, dict[str, list]] = {
         "argmax": [ArgMax("repos", "language", "language", "name", "name", "stars",
                           "most starred", "least starred", "repositories"),
                    ArgMax("commits", "repo_id", "repository", "sha", "hash", "additions",
-                          "largest (by lines added)", "smallest (by lines added)", "commits")],
+                          "largest (by lines added)", "smallest (by lines added)", "commits"),
+                   ArgMax("commits", "repo_id", "repository", "sha", "hash", "deletions",
+                          "largest (by lines removed)", "smallest (by lines removed)", "commits",
+                          "repos", "repo_id", "name", "repository name")],
+        "count_rank": [CountRank("commits JOIN repos USING (repo_id)", "repos.name", "repository",
+                                 "repository name", "commits.author", "author", "author", "commits",
+                                 "author name alphabetically"),
+                       CountRank("issues JOIN repos USING (repo_id)", "repos.language", "language", "language",
+                                 "issues.author", "author", "author", "issues", "author name alphabetically"),
+                       CountRank("commits JOIN repos USING (repo_id)", "repos.owner.kind", "owner type",
+                                 "owner type", "repos.name", "repository", "repository name", "commits",
+                                 "repository name alphabetically")],
         "filtered": [Filtered("issues", "repo_id", "repository", "closed_at IS NULL", "are still open", "issues"),
                      Filtered("commits", "author", "author", "deletions > additions",
                               "removed more lines than they added", "commits")],
@@ -491,6 +546,55 @@ def argmax_families(g: Gen, m: ArgMax) -> None:
               ent=m.ent, n=n)
 
 
+def tiebreak_families(g: Gen, m: ArgMax) -> None:
+    """Top or bottom N per group with an explicit tie-breaker, so the answer is unique. When the
+    group is a foreign key, the group is named from the parent table (a join)."""
+    t = m.table
+    if m.parent:
+        frm = f"{t} JOIN {m.parent} ON {t}.{m.group} = {m.parent}.{m.parent_pk}"
+        grp, grp_ret = f"{m.parent}.{m.parent_label}", m.parent_label_desc
+        ret, val = f"{t}.{m.ret}", f"{t}.{m.val}"
+        check_from = (f"{t} AS a JOIN {m.parent} AS p ON a.{m.group} = p.{m.parent_pk}")
+        check_grp = f"p.{m.parent_label}"
+    else:
+        frm, grp, grp_ret = t, m.group, _ret(m.group, m.group_desc)
+        ret, val = m.ret, m.val
+        check_from, check_grp = f"{t} AS a", f"a.{m.group}"
+    for direction, word, cmp in (("DESC", m.high_desc, ">"), ("ASC", m.low_desc, "<")):
+        for n in (1, 2, 3):
+            what = f"the {word} {m.ent.rstrip('s')}" if n == 1 else f"the {n} {word} {m.ent}"
+            g.add("top_n_tiebreak", ["qualify", "window"] + (["join"] if m.parent else []),
+                  ["For each {group}, list {what}, breaking ties by {ret} {order}. "
+                   "Return the {group_ret} and the {ret}.",
+                   "Show {what} for every {group} (exactly {n} per {group} or fewer; ties broken by {ret}). "
+                   "Return the {group_ret} and the {ret}."],
+                  f"SELECT {grp}, {ret} FROM {frm} WHERE {val} IS NOT NULL "
+                  f"QUALIFY row_number() OVER (PARTITION BY {grp} ORDER BY {val} {direction}, {ret}) <= {n}",
+                  f"SELECT {check_grp}, a.{m.ret} FROM {check_from} WHERE a.{m.val} IS NOT NULL AND "
+                  f"(SELECT count(*) FROM {t} AS b WHERE b.{m.group} = a.{m.group} AND b.{m.val} IS NOT NULL "
+                  f"AND (b.{m.val} {cmp} a.{m.val} OR (b.{m.val} = a.{m.val} AND b.{m.ret} < a.{m.ret}))) < {n}",
+                  group=m.group_desc, group_ret=grp_ret, ret=m.ret_desc, what=what, n=n, order=m.ret_order)
+
+
+def count_rank_families(g: Gen, m: CountRank) -> None:
+    """For each group, the item(s) with the most rows; ties broken by the item."""
+    for n in (1, 2, 3):
+        which = (f"which {m.item_desc} has the most {m.ent}" if n == 1
+                 else f"which {n} {m.item_desc}s have the most {m.ent}")
+        g.add("count_rank", ["qualify", "window", "group_by"] + (["join"] if "JOIN" in m.from_sql else []),
+              ["For each {group}, {which}? Break ties by {tie}. Return the {group_ret} and the {item_ret}.",
+               "{Which_cap} for each {group}? If there is a tie, order by {tie}. "
+               "Return the {group_ret} and the {item_ret}."],
+              f"SELECT {m.group}, {m.item} FROM {m.from_sql} GROUP BY {m.group}, {m.item} "
+              f"QUALIFY row_number() OVER (PARTITION BY {m.group} ORDER BY count(*) DESC, {m.item}) <= {n}",
+              f"WITH c AS (SELECT {m.group} AS g, {m.item} AS i, count(*) AS n FROM {m.from_sql} "
+              f"GROUP BY {m.group}, {m.item}) "
+              f"SELECT a.g, a.i FROM c AS a WHERE (SELECT count(*) FROM c AS b WHERE b.g = a.g AND "
+              f"(b.n > a.n OR (b.n = a.n AND b.i < a.i))) < {n}",
+              group=m.group_desc, group_ret=m.group_ret, item_ret=m.item_ret, which=which,
+              Which_cap=which[0].upper() + which[1:], tie=m.tie_desc)
+
+
 def filtered_families(g: Gen, m: Filtered) -> None:
     g.add("filter_clause", ["filter_clause", "group_by_all"],
           ["For each {group}, how many {ent} are there in total and how many of them {cond}? "
@@ -736,7 +840,11 @@ def generate(db_paths: dict[str, Path], seed: int = SEED) -> list[Candidate]:
             for m in meta["latest"]:
                 latest_families(g, m)
             for m in meta["argmax"]:
-                argmax_families(g, m)
+                if not m.parent:  # the parent variants only feed the tie-break family
+                    argmax_families(g, m)
+                tiebreak_families(g, m)
+            for m in meta["count_rank"]:
+                count_rank_families(g, m)
             for m in meta["filtered"]:
                 filtered_families(g, m)
             for m in meta["durations"]:

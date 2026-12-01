@@ -29,7 +29,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 ### Phase 1b: DuckDB-specific examples (done)
 
 - Template-generated questions over 4 new databases with `LIST`, `STRUCT` and list-of-struct columns. Each target query is checked against a second query written another way; ties and trivial results are rejected.
-- 342 train and 193 validation examples. The validation database (`repos`) is never used for training.
+- v1: 342 train and 193 validation examples. v2 (after the first fine-tuning run) adds per-group ranking with explicit tie-breaks and "most X per group" questions: 408 train and 220 validation. The validation database (`repos`) is never used for training.
 - Published as [bhargavis/duckdb-text2sql-synth](https://huggingface.co/datasets/bhargavis/duckdb-text2sql-synth).
 
 ### Phase 2: LoRA fine-tuning (in progress)
