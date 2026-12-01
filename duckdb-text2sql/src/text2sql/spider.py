@@ -3,7 +3,13 @@
 For every Spider example:
   1. the SQLite database is copied into DuckDB (column types inferred from the stored values),
   2. the SQLite gold query is transpiled to DuckDB with sqlglot,
-  3. both queries are executed and kept only if they return the same result.
+  3. both queries are executed and kept only if they return the same result,
+  4. examples whose LIMIT cuts through tied rows are rejected: their answer depends on how ties
+     are broken, which SQLite and DuckDB (and different DuckDB runs) do differently,
+  5. Spider's T1/T2 table aliases are replaced with table names (aliases.py), kept only if the
+     result is still the same.
+
+DuckDB runs single-threaded here, so a rebuild gives the same dataset.
 
 Run: python -m text2sql.spider            (expects data/raw/spider_data, see README)
 """
@@ -25,6 +31,7 @@ from sqlglot import exp
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 
+from .aliases import readable_aliases
 from .compare import results_match, run_query
 from .schemas import schema_ddl
 
@@ -244,6 +251,56 @@ def run_sqlite(path: Path, sql: str, timeout_s: float = 10.0) -> list[tuple]:
 _NULLS_FIRST = re.compile(r"\s+NULLS FIRST\b")
 
 
+def _run(duck_path: Path, sql: str) -> list:
+    return run_query(duck_path, sql, threads=1)
+
+
+def _order_keys(select: exp.Select) -> list[exp.Expression] | None:
+    """ORDER BY expressions of a SELECT, with positional references (ORDER BY 1) resolved."""
+    keys = []
+    for o in select.args["order"].expressions:
+        key = o.this
+        if isinstance(key, exp.Literal) and key.is_int:
+            i = int(key.name) - 1
+            if not 0 <= i < len(select.expressions):
+                return None
+            key = select.expressions[i]
+            key = key.this if isinstance(key, exp.Alias) else key
+        keys.append(key.copy())
+    return keys
+
+
+def limit_tie(sql: str, duck_path: Path) -> bool:
+    """True if some ORDER BY ... LIMIT k in the query (top level or an uncorrelated subquery) has
+    a tie between row k and row k+1, so the rows it keeps depend on how ties are broken."""
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except Exception:
+        return False
+    for select in tree.find_all(exp.Select):
+        limit, order = select.args.get("limit"), select.args.get("order")
+        if not limit or not order or select.args.get("offset"):
+            continue
+        n = limit.expression
+        if not (isinstance(n, exp.Literal) and n.is_int):
+            continue
+        k = int(n.name)
+        keys = _order_keys(select)
+        if not keys or k < 1:
+            continue
+        probe = select.copy()
+        probe.set("expressions", [*probe.expressions,
+                                  *[exp.alias_(key, f"__tie_{i}") for i, key in enumerate(keys)]])
+        probe.set("limit", exp.Limit(expression=exp.Literal.number(k + 1)))
+        try:
+            rows = _run(duck_path, probe.sql(dialect="duckdb"))
+        except Exception:
+            continue  # e.g. a correlated subquery, which cannot run on its own
+        if len(rows) > k and rows[k - 1][-len(keys):] == rows[k][-len(keys):]:
+            return True
+    return False
+
+
 def _simplify(sql: str, gold: list, duck_path: Path, ordered: bool) -> str:
     """Drop the NULLS FIRST that sqlglot adds to mimic SQLite's NULL ordering, but only if the
     result is unchanged (i.e. the sorted columns have no NULLs that would move)."""
@@ -251,9 +308,21 @@ def _simplify(sql: str, gold: list, duck_path: Path, ordered: bool) -> str:
     if simpler == sql:
         return sql
     try:
-        return simpler if results_match(gold, run_query(duck_path, simpler), ordered) else sql
+        return simpler if results_match(gold, _run(duck_path, simpler), ordered) else sql
     except Exception:
         return sql
+
+
+def _readable(sql: str, gold: list, duck_path: Path, ordered: bool) -> str | None:
+    """Spider's SQL with T1/T2 aliases replaced by table names, if that still returns the SQLite
+    result. None when there is nothing to rewrite or the result changes (e.g. LIMIT with ties)."""
+    new = readable_aliases(sql)
+    if new == sql:
+        return None
+    try:
+        return new if results_match(gold, _run(duck_path, new), ordered) else None
+    except Exception:
+        return None
 
 
 def verify_example(ex_id: str, db_id: str, question: str, sqlite_sql: str,
@@ -275,12 +344,19 @@ def verify_example(ex_id: str, db_id: str, question: str, sqlite_sql: str,
             r.status, r.error = "transpile_error", str(e).splitlines()[0][:300]
             continue
         try:
-            pred = run_query(duck_path, sql)
+            pred = _run(duck_path, sql)
         except Exception as e:
             r.status, r.error, r.sql = "duckdb_error", str(e).splitlines()[0][:300], sql
             continue
         if results_match(gold, pred, r.ordered):
+            if limit_tie(sql, duck_path):
+                r.status, r.sql, r.method = "tie", sql, method
+                r.error = "LIMIT cuts through tied rows; the answer depends on tie-breaking"
+                return r
             sql = _simplify(sql, gold, duck_path, r.ordered)
+            readable = _readable(sql, gold, duck_path, r.ordered)
+            if readable is not None:
+                sql, applied = readable, [*applied, "readable_aliases"]
             r.sql, r.method, r.error, r.rewrites = sql, method, "", applied
             # an empty result "matches" trivially, so it doesn't count as verified
             r.status = "verified" if gold else "empty_result"

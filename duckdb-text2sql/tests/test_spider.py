@@ -3,6 +3,7 @@ import sqlite3
 import duckdb
 import pytest
 
+from text2sql import spider
 from text2sql.spider import _infer_type, copy_sqlite_to_duckdb, is_ordered, verify_example
 
 
@@ -85,8 +86,10 @@ def test_bare_group_by_column_added_to_group_by(dbs):
     r = _verify(dbs, 'SELECT T1.singer_id, T1.name, count(*) FROM singer AS T1 JOIN "song list" AS T2 '
                      "ON T1.singer_id = T2.singer_id GROUP BY T1.singer_id")
     assert r.status == "verified", (r.sql, r.error)
-    assert "bare_group_by_column" in r.rewrites
-    assert "GROUP BY T1.singer_id, T1.name" in r.sql
+    assert r.rewrites == ["bare_group_by_column", "readable_aliases"]
+    # the GROUP BY fix happens first; the aliases are then replaced with table names
+    assert r.sql.endswith("GROUP BY singer.singer_id, singer.name")
+    assert '"song list".singer_id' in r.sql
 
 
 def test_aggregated_columns_not_added_to_group_by(dbs):
@@ -128,3 +131,28 @@ def test_empty_result_is_not_verified(dbs):
 
 def test_sqlite_error_is_reported(dbs):
     assert _verify(dbs, "SELECT missing_col FROM singer").status == "sqlite_error"
+
+
+@pytest.fixture
+def tie_db(tmp_path):
+    path = tmp_path / "t.duckdb"
+    with duckdb.connect(str(path)) as con:
+        # Boston and Dallas tie with 2 flights each; Austin has 1
+        con.execute("CREATE TABLE flight AS SELECT * FROM (VALUES (1, 'Boston'), (2, 'Boston'), "
+                    "(3, 'Dallas'), (4, 'Dallas'), (5, 'Austin')) t(id, destination)")
+    return path
+
+
+@pytest.mark.parametrize("sql, tie", [
+    ("SELECT destination FROM flight GROUP BY destination ORDER BY count(*) DESC LIMIT 1", True),
+    ("SELECT destination FROM flight GROUP BY destination ORDER BY count(*) DESC LIMIT 2", False),
+    ("SELECT destination FROM flight GROUP BY destination ORDER BY count(*) LIMIT 1", False),
+    ("SELECT destination, count(*) FROM flight GROUP BY 1 ORDER BY 2 DESC LIMIT 1", True),
+    ("SELECT destination FROM flight GROUP BY destination ORDER BY count(*) DESC, destination LIMIT 1", False),
+    ("SELECT id FROM flight WHERE destination = "
+     "(SELECT destination FROM flight GROUP BY destination ORDER BY count(*) DESC LIMIT 1)", True),
+    ("SELECT id FROM flight AS f WHERE id = "
+     "(SELECT max(g.id) FROM flight AS g WHERE g.destination = f.destination ORDER BY 1 LIMIT 1)", False),
+])
+def test_limit_tie(tie_db, sql, tie):
+    assert spider.limit_tie(sql, tie_db) is tie

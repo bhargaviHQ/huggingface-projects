@@ -54,9 +54,12 @@ def results_match(gold: list[Row], pred: list[Row], ordered: bool) -> bool:
     return g == p if ordered else Counter(g) == Counter(p)
 
 
-def run_query(db_path: Path, sql: str, timeout_s: float = 10.0) -> list[Row]:
-    """Run SQL read-only against a database; raises on error or timeout."""
+def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | None = None) -> list[Row]:
+    """Run SQL read-only against a database; raises on error or timeout. threads=1 makes the
+    order of unordered results (and which tied row a LIMIT keeps) the same on every run."""
     with duckdb.connect(str(db_path), read_only=True) as con:
+        if threads is not None:
+            con.execute(f"SET threads = {int(threads)}")
         timer = threading.Timer(timeout_s, con.interrupt)
         timer.start()
         try:

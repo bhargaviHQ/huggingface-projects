@@ -24,7 +24,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 ### Phase 1a: Spider-DuckDB (done)
 
 - Spider's SQLite queries transpiled to DuckDB and kept only when both engines return the same result on the same data.
-- 6,339 train and 919 validation examples, published as [bhargavis/spider-duckdb](https://huggingface.co/datasets/bhargavis/spider-duckdb).
+- Published as [bhargavis/spider-duckdb](https://huggingface.co/datasets/bhargavis/spider-duckdb). v1: 6,339 train and 919 validation examples. v2 (after the first fine-tuning run): ties at a `LIMIT` rejected, `T1`/`T2` aliases replaced with table names, reproducible build; 6,195 train and 895 validation.
 
 ### Phase 1b: DuckDB-specific examples (done)
 
