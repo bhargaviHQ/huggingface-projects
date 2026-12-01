@@ -82,11 +82,11 @@ Published as [bhargavis/duckdb-text2sql-synth](https://huggingface.co/datasets/b
 
 `src/text2sql/sft.py` trains a LoRA adapter for Qwen3.5-0.8B on one GPU. The notebook [`notebooks/kaggle_sft.ipynb`](notebooks/kaggle_sft.ipynb) runs it on a free Kaggle T4.
 
-- **Data:** Spider-DuckDB train (6,339) plus the DuckDB-specific train set repeated 4 times (1,368), 7,707 examples. The longest is 1,929 tokens, so nothing is truncated.
+- **Data:** Spider-DuckDB v2 train (6,195; pinned to the `v2` tag on the Hub) plus the DuckDB-specific train set repeated 4 times (1,632), 7,827 examples, 1 epoch. Run 1 used v1 of both sets (7,707 examples) and 2 epochs. Examples over 2,048 tokens would be skipped; the script prints how many (none so far).
 - **Model:** only the text model is loaded (752M parameters; the vision encoder is skipped). LoRA (r=16) goes on the attention, linear-attention and MLP projections.
 - **Loss:** on the answer tokens only. The vocabulary has 248k entries, so the output layer runs only at answer positions instead of over the whole schema, which saves most of the activation memory.
 - **Prompt:** the same system prompt and chat template as the evaluation, with thinking off.
-- **Evaluation:** the base and fine-tuned models are scored under identical conditions (same precision, greedy decoding) on the 50 baseline questions, the DuckDB-specific validation set (unseen `repos` database) and 300 Spider-DuckDB validation questions (unseen databases). Before batching generation, the script checks that batched and one-at-a-time outputs match, since left padding could affect the linear-attention layers.
+- **Evaluation:** the base and fine-tuned models are scored under identical conditions (same precision, greedy decoding) on the 50 baseline questions, the DuckDB-specific validation set (unseen `repos` database) and all 895 Spider-DuckDB validation questions (unseen databases). Run 1 used a sample of 300. `--compare-adapter REPO@REVISION` also scores an earlier adapter on the same questions before training, so runs are compared like for like. Before batching generation, the script checks that batched and one-at-a-time outputs match, since left padding could affect the linear-attention layers.
 
 The code is tested on CPU with a tiny randomly initialised Qwen3.5. The tests check the answer-only loss against the model's own full loss, check that the LoRA layers attach and training lowers the loss, and check that batched generation matches single generation:
 

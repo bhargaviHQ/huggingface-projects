@@ -5,12 +5,16 @@ evaluates the base model and the fine-tuned model under identical conditions (sa
 decoding, same precision) on three sets:
   baseline    the 50 hand-written questions in evals/baseline_v0.jsonl
   synth_val   DuckDB-specific validation examples on the held-out repos database
-  spider_val  a fixed sample of Spider-DuckDB validation (databases unseen in training)
+  spider_val  Spider-DuckDB validation (databases unseen in training)
+
+Earlier adapters can be scored in the same session, on the same questions, before training
+(--compare-adapter REPO@REVISION), so runs are compared like for like.
 
 Run:
     python -m text2sql.sft --smoke     # a few steps and a few eval questions, to check the setup
     python -m text2sql.sft             # full run
     python -m text2sql.sft --push      # also upload the adapter and results to the Hub (needs HF_TOKEN)
+    python -m text2sql.sft --push --compare-adapter bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run1
 
 torch, transformers and peft are imported inside functions, so the rest of the package does not
 need them (install with `pip install -e ".[train]"`).
@@ -35,6 +39,7 @@ from .schemas import build_all as build_eval_dbs, schema_ddl
 
 ROOT = Path(__file__).resolve().parents[2]
 SPIDER_REPO = "bhargavis/spider-duckdb"
+SPIDER_REVISION = "v2"  # tag on the Hub; pinned so a dataset update cannot change a run silently
 SYNTH_DIR = ROOT / "data" / "processed" / "duckdb_synth"
 WORK = ROOT / "data" / "sft"
 RESULTS = ROOT / "results"
@@ -49,7 +54,7 @@ LORA_TARGETS = (r".*layers\.\d+\.(self_attn\.[qkvo]_proj|linear_attn\.(in_proj_q
 class Config:
     model_id: str = "Qwen/Qwen3.5-0.8B"
     synth_repeat: int = 4        # the DuckDB-specific set is small; repeat it in the training mix
-    epochs: float = 2.0
+    epochs: float = 1.0          # run 1 used 2; its loss fell sharply at the start of epoch 2
     lr: float = 2e-4
     warmup_ratio: float = 0.03
     lora_r: int = 16
@@ -60,11 +65,12 @@ class Config:
     grad_accum: int = 4
     fp16: bool = True            # T4 has no bf16; fp32 master weights with fp16 autocast
     seed: int = 42
-    spider_val_sample: int = 300
+    spider_val_sample: int = 0   # 0 = the whole validation split
     eval_batch_size: int = 8
     max_new_tokens: int = 256
     smoke: bool = False
     hub_repo: str = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora"
+    compare_adapters: tuple[str, ...] = ()  # "repo@revision" adapters to score before training
 
 
 # --------------------------------------------------------------------------- prompt and tokens
@@ -104,11 +110,12 @@ def spider_files(work: Path = WORK) -> dict[str, Path]:
     """Download Spider-DuckDB from the Hub (parquet splits and databases)."""
     from huggingface_hub import hf_hub_download
 
-    files = {s: Path(hf_hub_download(SPIDER_REPO, f"data/{s}.parquet", repo_type="dataset"))
+    files = {s: Path(hf_hub_download(SPIDER_REPO, f"data/{s}.parquet", repo_type="dataset",
+                                     revision=SPIDER_REVISION))
              for s in ("train", "validation")}
     db_dir = work / "spider_databases"
     if not db_dir.exists():
-        z = hf_hub_download(SPIDER_REPO, "databases.zip", repo_type="dataset")
+        z = hf_hub_download(SPIDER_REPO, "databases.zip", repo_type="dataset", revision=SPIDER_REVISION)
         with zipfile.ZipFile(z) as f:
             f.extractall(work)
         (work / "databases").rename(db_dir)
@@ -145,7 +152,8 @@ def eval_sets(cfg: Config, spider: dict[str, Path], synth_dir: Path, work: Path 
               "schema": r["schema"], "question": r["question"], "gold_sql": r["sql"], "ordered": r["ordered"],
               "difficulty": r["family"]} for r in _read_parquet(synth_dir / "validation.parquet")]
     spider_val = _read_parquet(spider["validation"])
-    spider_val = random.Random(cfg.seed).sample(spider_val, min(cfg.spider_val_sample, len(spider_val)))
+    if cfg.spider_val_sample:
+        spider_val = random.Random(cfg.seed).sample(spider_val, min(cfg.spider_val_sample, len(spider_val)))
     spider_val = [{"id": r["id"], "db": r["db_id"], "db_path": str(spider["databases"] / f"{r['db_id']}.duckdb"),
                    "schema": r["schema"], "question": r["question"], "gold_sql": r["sql"],
                    "ordered": r["ordered"], "difficulty": "spider"} for r in spider_val]
@@ -342,6 +350,24 @@ def evaluate_model(model, tok, sets: dict[str, list[dict]], cfg: Config, label: 
     return {"summary": summary, "records": records}
 
 
+def parse_adapter(spec: str) -> tuple[str, str | None]:
+    """"repo@revision" -> (repo, revision); a spec without "@" means the default revision."""
+    repo, _, rev = spec.partition("@")
+    return repo, rev or None
+
+
+def evaluate_adapter(model, tok, sets: dict[str, list[dict]], cfg: Config, spec: str, log=print):
+    """Score an existing LoRA adapter on top of `model`, then remove it again.
+    Returns (results, the base model without the adapter)."""
+    from peft import PeftModel
+
+    repo, rev = parse_adapter(spec)
+    peft_model = PeftModel.from_pretrained(model, repo, revision=rev)
+    peft_model.eval()
+    res = evaluate_model(peft_model, tok, sets, cfg, spec, log=log)
+    return res, peft_model.unload()
+
+
 # --------------------------------------------------------------------------- main
 def run(cfg: Config, push: bool = False) -> dict:
     import torch
@@ -360,6 +386,9 @@ def run(cfg: Config, push: bool = False) -> dict:
     print(f"training examples: {len(encoded)} kept, {len(rows) - len(encoded)} over {cfg.max_len} tokens")
 
     base = evaluate_model(model, tok, sets, cfg, "base")
+    compared = {}
+    for spec in cfg.compare_adapters:
+        compared[spec], model = evaluate_adapter(model, tok, sets, cfg, spec)
     model = add_lora(model, cfg)
     model.print_trainable_parameters()
     history = train(model, tok, encoded, cfg)
@@ -371,10 +400,11 @@ def run(cfg: Config, push: bool = False) -> dict:
     tok.save_pretrained(out_dir / "adapter")
     result = {"run_id": run_id, "config": asdict(cfg), "train_examples": len(encoded),
               "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-              "history": history, "base": base["summary"], "fine_tuned": tuned["summary"]}
+              "history": history, "base": base["summary"], "fine_tuned": tuned["summary"],
+              "compared": {spec: res["summary"] for spec, res in compared.items()}}
     (RESULTS / f"sft_{run_id}.json").write_text(json.dumps(result, indent=2))
     with open(RESULTS / f"sft_{run_id}_predictions.jsonl", "w") as f:
-        for which, res in (("base", base), ("fine_tuned", tuned)):
+        for which, res in (("base", base), *compared.items(), ("fine_tuned", tuned)):
             for rec in res["records"]:
                 f.write(json.dumps({"model": which, **rec}) + "\n")
     print_comparison(result)
@@ -390,10 +420,11 @@ def run(cfg: Config, push: bool = False) -> dict:
 
 
 def print_comparison(result: dict) -> None:
-    print(f"\n{'set':<12}{'base':>8}{'fine-tuned':>12}")
+    cols = {"base": result["base"], **result.get("compared", {}), "fine-tuned": result["fine_tuned"]}
+    labels = {k: k.rsplit("@", 1)[-1] if "@" in k else k for k in cols}  # "repo@run1" -> "run1"
+    print("\n" + f"{'set':<12}" + "".join(f"{labels[k]:>12}" for k in cols))
     for name in result["base"]:
-        b, t = result["base"][name]["execution_accuracy"], result["fine_tuned"][name]["execution_accuracy"]
-        print(f"{name:<12}{b:>7}%{t:>11}%")
+        print(f"{name:<12}" + "".join(f"{cols[k][name]['execution_accuracy']:>11}%" for k in cols))
 
 
 def main() -> None:
@@ -406,9 +437,12 @@ def main() -> None:
     ap.add_argument("--synth-repeat", type=int, default=Config.synth_repeat)
     ap.add_argument("--no-fp16", action="store_true", help="train in fp32 (slower; use if loss is not finite)")
     ap.add_argument("--hub-repo", default=Config.hub_repo)
+    ap.add_argument("--compare-adapter", action="append", default=[], metavar="REPO@REVISION",
+                    help="score an existing adapter on the same questions before training (repeatable)")
     args = ap.parse_args()
     cfg = Config(model_id=args.model_id, epochs=args.epochs, lr=args.lr, synth_repeat=args.synth_repeat,
-                 fp16=not args.no_fp16, smoke=args.smoke, hub_repo=args.hub_repo)
+                 fp16=not args.no_fp16, smoke=args.smoke, hub_repo=args.hub_repo,
+                 compare_adapters=tuple(args.compare_adapter))
     run(cfg, push=args.push)
 
 

@@ -44,8 +44,9 @@ Done:
 - Model card for the adapter (`model_cards/`).
 
 Next:
-- [ ] Run 2, data changes aimed at the error analysis: rewrite Spider's `T1`/`T2` aliases into readable ones and re-verify by execution; add more "top N per group" and tie-breaking examples; train 1 epoch instead of 2
-- [ ] Compare run 2 with run 1 on the same evaluation sets, including hard questions separately
+- [x] Run 2 data, aimed at the error analysis: Spider-DuckDB v2 (readable aliases, ties at a `LIMIT` rejected, reproducible build) and synthetic v2 (per-group ranking with tie-breaks, "most X per group")
+- [x] Run 2 training setup: 1 epoch instead of 2; full Spider validation (895); run 1 scored in the same session on the same questions (`--compare-adapter`)
+- [ ] Run 2 on Kaggle, then compare with run 1, including hard questions separately
 - [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
 - [ ] Decide whether to make the adapter public
 

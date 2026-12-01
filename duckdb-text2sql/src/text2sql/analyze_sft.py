@@ -2,6 +2,7 @@
 
 Reads the *_predictions.jsonl that sft.py writes (also uploaded to the adapter repo on the Hub):
     python -m text2sql.analyze_sft results/sft_<run_id>_predictions.jsonl
+    python -m text2sql.analyze_sft results/sft_<run_id>_predictions.jsonl --models <repo>@run1 fine_tuned
 
 Prints, per evaluation set: status counts, questions gained and lost, the kinds of execution
 errors left, and style statistics (Spider-style T1/T2 aliases, window functions, CTEs, length)
@@ -48,14 +49,16 @@ def style(sql: str) -> dict[str, bool]:
             "cte": sql.lstrip().upper().startswith("WITH")}
 
 
-def summarize(by: dict, set_name: str) -> dict:
-    rows = [v for (s, _), v in by.items() if s == set_name and all(m in v for m in MODELS)]
+def summarize(by: dict, set_name: str, models: tuple[str, str] = MODELS) -> dict:
+    """Compare two models (before, after) on one evaluation set."""
+    before, after = models
+    rows = [v for (s, _), v in by.items() if s == set_name and all(m in v for m in models)]
     out: dict = {"n": len(rows)}
-    for m in MODELS:
+    for key, m in (("base", before), ("fine_tuned", after)):
         preds = [r[m] for r in rows]
         styles = [style(p["pred_sql"]) for p in preds]
         lengths = sorted(len(p["pred_sql"]) for p in preds)
-        out[m] = {
+        out[key] = {
             "correct": sum(p["correct"] for p in preds),
             "status": dict(Counter(p["status"] for p in preds)),
             "errors": dict(Counter(error_kind(p["error"]) for p in preds if p["status"] == "exec_error")),
@@ -65,30 +68,35 @@ def summarize(by: dict, set_name: str) -> dict:
             "cte": sum(s["cte"] for s in styles),
             "median_chars": lengths[len(lengths) // 2] if lengths else 0,
         }
-    pairs = Counter((r["base"]["correct"], r["fine_tuned"]["correct"]) for r in rows)
+    pairs = Counter((r[before]["correct"], r[after]["correct"]) for r in rows)
     out["gained"], out["lost"] = pairs[(False, True)], pairs[(True, False)]
     return out
 
 
-def report(by: dict) -> str:
-    lines = []
+def report(by: dict, models: tuple[str, str] = MODELS) -> str:
+    a, z = (m.rsplit("@", 1)[-1] for m in models)  # "repo@run1" -> "run1"
+    w = max(len(a), len(z))
+    lines = [f"comparing {a} -> {z}", ""]
     for s in SETS:
-        r = summarize(by, s)
+        r = summarize(by, s, models)
         if not r["n"]:
             continue
         b, f = r["base"], r["fine_tuned"]
+
+        def row(label: str, x, y, extra: str = "") -> str:
+            return f"  {label:<15}{a:>{w}} {x:>5}   {z:>{w}} {y:>5}{extra}"
+
         lines += [f"== {s} ({r['n']} questions)",
-                  f"  correct        base {b['correct']:>4}   fine-tuned {f['correct']:>4}"
-                  f"   (gained {r['gained']}, lost {r['lost']})",
-                  f"  SQL errors     base {b['status'].get('exec_error', 0):>4}   fine-tuned {f['status'].get('exec_error', 0):>4}",
-                  f"  wrong result   base {b['status'].get('wrong_result', 0):>4}   fine-tuned {f['status'].get('wrong_result', 0):>4}",
-                  f"  T1/T2 aliases  base {b['t_alias']:>4}   fine-tuned {f['t_alias']:>4}"
-                  f"   (fine-tuned correct with them: {f['t_alias_correct']})",
-                  f"  window/QUALIFY base {b['window']:>4}   fine-tuned {f['window']:>4}",
-                  f"  CTEs           base {b['cte']:>4}   fine-tuned {f['cte']:>4}",
-                  f"  median length  base {b['median_chars']:>4}   fine-tuned {f['median_chars']:>4} chars",
-                  "  fine-tuned errors: " + ", ".join(f"{k} {n}" for k, n in
-                                                      sorted(f["errors"].items(), key=lambda x: -x[1])),
+                  row("correct", b["correct"], f["correct"], f"   (gained {r['gained']}, lost {r['lost']})"),
+                  row("SQL errors", b["status"].get("exec_error", 0), f["status"].get("exec_error", 0)),
+                  row("wrong result", b["status"].get("wrong_result", 0), f["status"].get("wrong_result", 0)),
+                  row("T1/T2 aliases", b["t_alias"], f["t_alias"],
+                      f"   ({z} correct with them: {f['t_alias_correct']})"),
+                  row("window/QUALIFY", b["window"], f["window"]),
+                  row("CTEs", b["cte"], f["cte"]),
+                  row("median chars", b["median_chars"], f["median_chars"]),
+                  f"  {z} errors: " + ", ".join(f"{k} {n}" for k, n in
+                                               sorted(f["errors"].items(), key=lambda x: -x[1])),
                   ""]
     return "\n".join(lines)
 
@@ -96,4 +104,7 @@ def report(by: dict) -> str:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("predictions", type=Path)
-    print(report(load(ap.parse_args().predictions)))
+    ap.add_argument("--models", nargs=2, default=list(MODELS), metavar=("BEFORE", "AFTER"),
+                    help="the two models to compare, as named in the predictions file")
+    args = ap.parse_args()
+    print(report(load(args.predictions), tuple(args.models)))

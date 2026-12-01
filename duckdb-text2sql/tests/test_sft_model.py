@@ -8,6 +8,8 @@ CPU in seconds without downloading model weights:
         --with accelerate pytest tests/test_sft_model.py
 """
 
+import copy
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -84,3 +86,39 @@ def test_batched_generation_matches_single(tok, tiny):
     prompts = [sft.prompt_text(tok, SCHEMA, q) for q in
                ["How many singers?", "What are the names of all singers in the table, sorted?", "Count genres."]]
     assert sft.generate(tiny, tok, prompts, 3, 12) == sft.generate(tiny, tok, prompts, 1, 12)
+
+
+def test_compare_adapter_scores_then_restores_the_base_model(tok, tiny, tmp_path, monkeypatch):
+    ids = torch.tensor([tok(sft.prompt_text(tok, SCHEMA, "How many singers?"))["input_ids"]])
+    with torch.no_grad():
+        base_logits = tiny(input_ids=ids).logits.clone()
+
+    # an "earlier run": a LoRA adapter with non-zero weights, saved to disk
+    trained = sft.add_lora(copy.deepcopy(tiny), Config(lora_dropout=0.0))
+    with torch.no_grad():
+        for n, p in trained.named_parameters():
+            if "lora_B" in n:
+                p.normal_(0, 0.5)
+    trained.save_pretrained(tmp_path / "run1")
+
+    seen = {}
+
+    def fake_evaluate(model, tok_, sets, cfg, label, log=print):
+        with torch.no_grad():
+            seen[label] = model(input_ids=ids).logits.clone()
+        return {"summary": {}, "records": []}
+
+    monkeypatch.setattr(sft, "evaluate_model", fake_evaluate)
+    spec = str(tmp_path / "run1")
+    _, restored = sft.evaluate_adapter(tiny, tok, {}, Config(), spec)
+    assert not torch.allclose(seen[spec], base_logits)  # the adapter was active while scoring
+    with torch.no_grad():
+        assert torch.equal(restored(input_ids=ids).logits, base_logits)  # and is gone afterwards
+    assert not any("lora" in n for n, _ in restored.named_parameters())
+    # training can start from the restored model as usual
+    assert any(p.requires_grad for p in sft.add_lora(restored, Config()).parameters())
+
+
+def test_parse_adapter():
+    assert sft.parse_adapter("me/repo@run1") == ("me/repo", "run1")
+    assert sft.parse_adapter("me/repo") == ("me/repo", None)
