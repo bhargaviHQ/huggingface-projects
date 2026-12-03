@@ -1,7 +1,10 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from text2sql.compare import results_match
+import duckdb
+import pytest
+
+from text2sql.compare import UnsafeQuery, results_match, run_query
 from text2sql.prompt import extract_sql
 
 
@@ -39,3 +42,43 @@ def test_extract_sql():
     assert extract_sql("Here:\n```sql\nSELECT 1;\n```\nDone") == "SELECT 1"
     assert extract_sql("SELECT a FROM t;") == "SELECT a FROM t"
     assert extract_sql("Sure! SELECT 2") == "SELECT 2"
+
+
+@pytest.fixture
+def db(tmp_path):
+    path = tmp_path / "s.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE t AS SELECT range AS x FROM range(1000)")
+    return path
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 1; SELECT 2",
+    "CREATE TEMP TABLE u AS SELECT 1",
+    "PRAGMA version",
+    "SET threads = 4",
+])
+def test_sandbox_allows_only_one_select(db, sql):
+    with pytest.raises(UnsafeQuery):
+        run_query(db, sql, sandbox=True)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM read_csv('/etc/hosts')",
+    "COPY (SELECT 1) TO 'leak.csv'",
+    "SELECT * FROM 'leak.parquet'",
+])
+def test_sandbox_blocks_file_access(db, sql):
+    with pytest.raises(Exception):
+        run_query(db, sql, sandbox=True)
+
+
+def test_sandbox_runs_normal_queries_and_limits_rows(db, tmp_path):
+    assert run_query(db, "WITH a AS (SELECT max(x) m FROM t) FROM a", sandbox=True, threads=1) == [(999,)]
+    assert len(run_query(db, "SELECT x FROM t", sandbox=True, max_rows=5)) == 5
+    assert not (tmp_path / "leak.csv").exists()
+
+
+def test_timeout_interrupts_a_slow_query(db):
+    with pytest.raises(duckdb.InterruptException):
+        run_query(db, "SELECT count(*) FROM t a, t b, t c, t d", timeout_s=0.2, sandbox=True)
