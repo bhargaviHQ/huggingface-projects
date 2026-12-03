@@ -54,15 +54,35 @@ def results_match(gold: list[Row], pred: list[Row], ordered: bool) -> bool:
     return g == p if ordered else Counter(g) == Counter(p)
 
 
-def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | None = None) -> list[Row]:
+class UnsafeQuery(ValueError):
+    """The SQL is not a single read-only query."""
+
+
+# For SQL written by a model: no files, network, extensions or other databases, and the settings
+# cannot be changed back from SQL. The database itself is opened read-only.
+SANDBOX_CONFIG = {"enable_external_access": False, "lock_configuration": True}
+
+
+def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | None = None,
+              sandbox: bool = False, max_rows: int | None = None) -> list[Row]:
     """Run SQL read-only against a database; raises on error or timeout. threads=1 makes the
-    order of unordered results (and which tied row a LIMIT keeps) the same on every run."""
-    with duckdb.connect(str(db_path), read_only=True) as con:
-        if threads is not None:
-            con.execute(f"SET threads = {int(threads)}")
+    order of unordered results (and which tied row a LIMIT keeps) the same on every run.
+
+    sandbox=True is for untrusted SQL: external access is disabled and the text must be exactly one
+    SELECT-type statement (DuckDB would otherwise run every statement in "SELECT 1; SELECT 2").
+    max_rows stops fetching after that many rows, so a runaway join cannot exhaust memory."""
+    config = dict(SANDBOX_CONFIG) if sandbox else {}
+    if threads is not None:
+        config["threads"] = int(threads)  # set at connect: a locked configuration rejects SET later
+    with duckdb.connect(str(db_path), read_only=True, config=config) as con:
+        if sandbox:
+            statements = con.extract_statements(sql)
+            if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+                raise UnsafeQuery("expected exactly one SELECT statement")
         timer = threading.Timer(timeout_s, con.interrupt)
         timer.start()
         try:
-            return con.execute(sql).fetchall()
+            result = con.execute(sql)
+            return result.fetchall() if max_rows is None else result.fetchmany(max_rows)
         finally:
             timer.cancel()
