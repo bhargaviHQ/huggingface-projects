@@ -12,7 +12,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 | 1a | Spider converted to DuckDB, verified by execution | Done |
 | 1b | DuckDB-specific synthetic examples | Done |
 | 2 | LoRA fine-tuning (SFT) | In progress |
-| 3 | Reinforcement learning with execution rewards | Planned |
+| 3 | Reinforcement learning with execution rewards | In progress |
 | 4 | Hugging Face Space demo and release | Planned (CI done) |
 
 ### Phase 0: evaluation harness and baseline (done)
@@ -49,9 +49,11 @@ Next:
 - [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
 - [ ] Decide whether to make the adapter public
 
-### Phase 3: reinforcement learning with execution rewards (planned)
+### Phase 3: reinforcement learning with execution rewards (in progress)
 
-- [ ] Reward function built on the existing comparison code: correct result, runs but wrong, does not run
+- [x] Reward function built on the existing comparison code: 1.0 correct result, 0.1 runs but wrong, 0 otherwise (`reward.py`)
+- [x] Sandbox for model-written SQL: one SELECT only, no file or network access, timeout, row cap
+- [x] Offline check: re-scoring run 1's 1,086 predictions gives the same status as its evaluation for every one
 - [ ] GRPO-style training starting from the phase 2 adapter
 - [ ] Size the run from phase 2 timings; sampling several answers per question is the main cost on a T4
 - [ ] Compare against phase 2 on the same evaluation sets
@@ -82,3 +84,4 @@ These affect how the results should be read.
 | 2026-11-28 | DuckDB-specific synthetic examples |
 | 2026-11-28 | LoRA training script and Kaggle notebook |
 | 2026-11-29 | CI on GitHub Actions; synthetic dataset published; first LoRA run: Spider validation 31% to 63%, hand-written 30% to 56% |
+| 2026-12-02 | Execution reward and SQL sandbox for phase 3, checked against run 1's predictions |

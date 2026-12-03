@@ -14,7 +14,7 @@ Phases 0 and 1 are done: a baseline evaluation and two execution-verified traini
 | 1a | Spider converted to DuckDB, every query verified by execution | Done |
 | 1b | DuckDB-specific examples (`LIST`/`STRUCT` columns, `QUALIFY`, dates) | Done |
 | 2 | Fine-tune a small model (LoRA / SFT) | In progress |
-| 3 | RL with execution-based rewards | Planned |
+| 3 | RL with execution-based rewards | In progress |
 | 4 | Hugging Face Space demo + CI/CD | Planned (CI done) |
 
 ## Training data: Spider-DuckDB
@@ -120,6 +120,16 @@ The next run targets these with data changes: readable aliases in the Spider SQL
 - `src/text2sql/schemas.py` builds four deterministic DuckDB databases (ecommerce, flights, hr, web analytics) covering joins, dates, self-joins, recursive hierarchies, and DuckDB `LIST` columns.
 - `evals/baseline_v0.jsonl` holds 50 questions (easy / medium / hard) with reference SQL.
 - A model's SQL is **executed** and its result compared to the reference result (**execution accuracy**). Column names and column order are ignored, numbers are compared to 2 decimals, and row order only matters when the question asks for an ordering.
+
+### Reward for reinforcement learning
+
+`src/text2sql/reward.py` turns the same comparison into a reward for phase 3: 1.0 when the SQL returns the reference rows, 0.1 when it runs but returns something else, 0 otherwise. Nothing else earns partial credit, so the model cannot gain reward by matching the column or row count without getting the answer right. Model-written SQL runs in a sandbox: a read-only database, no file or network access, exactly one `SELECT`, a 5 second timeout, and at most one row more than the reference result is fetched.
+
+As a check, re-scoring every prediction from the first fine-tuning run with the reward gives the same status as its evaluation for all 1,086 predictions:
+
+```bash
+uv run --with huggingface_hub python -m text2sql.reward results/sft_<run_id>_predictions.jsonl --data-revision v1
+```
 
 ## Quickstart
 
