@@ -130,6 +130,15 @@ As a check, re-scoring every prediction from the first fine-tuning run with the 
 uv run --with huggingface_hub python -m text2sql.reward results/sft_<run_id>_predictions.jsonl --data-revision v1
 ```
 
+### Reinforcement learning (in progress)
+
+`src/text2sql/grpo.py` continues training the run 2 adapter with GRPO (TRL's `GRPOTrainer`) and this reward. For each question it samples 8 answers and moves the model towards the ones that scored above the group's average, so a question where all 8 answers score the same teaches nothing. Run 2 was trained on these same questions and probably answers most of them right every time, so a first job scans 1,000 training questions and keeps those with mixed results; the second job trains on them and scores run 2 and the new adapter on the same evaluation sets. Both run on a Kaggle T4 from [`notebooks/kaggle_grpo.ipynb`](notebooks/kaggle_grpo.ipynb). The model tests check, on a tiny Qwen3.5, that GRPO updates only the LoRA weights and that the reward receives each question's database and reference SQL:
+
+```bash
+uv run --with torch==2.11.0 --with transformers==5.23.0 --with peft==0.21.3 --with trl==1.19.0 --with accelerate \
+    pytest tests/test_grpo_model.py
+```
+
 ## Quickstart
 
 ```bash
