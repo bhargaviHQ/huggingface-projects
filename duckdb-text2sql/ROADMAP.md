@@ -55,9 +55,10 @@ Next:
 - [x] Reward function built on the existing comparison code: 1.0 correct result, 0.1 runs but wrong, 0 otherwise (`reward.py`)
 - [x] Sandbox for model-written SQL: one SELECT only, no file or network access, timeout, row cap
 - [x] Offline check: re-scoring run 1's 1,086 predictions gives the same status as its evaluation for every one
-- [ ] GRPO-style training starting from the run 2 adapter; the main target is wrong column names on unseen schemas
-- [ ] Size the run from phase 2 timings; sampling several answers per question is the main cost on a T4
-- [ ] Compare against phase 2 on the same evaluation sets
+- [x] GRPO script (`grpo.py`, TRL's GRPOTrainer) that continues training the run 2 adapter, with model tests on a tiny Qwen3.5 and a Kaggle notebook (`notebooks/kaggle_grpo.ipynb`)
+- [ ] Scan on Kaggle: sample 8 answers from run 2 for 1,000 training questions; GRPO only learns from questions with mixed results. Also times sampling, to size the training run
+- [ ] GRPO run on the mixed questions; the main target is wrong column names on unseen schemas
+- [ ] Compare against run 2 on the same evaluation sets, in the same session
 
 ### Phase 4: demo and release (planned)
 
