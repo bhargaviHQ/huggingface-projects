@@ -19,26 +19,44 @@ datasets:
 
 A LoRA adapter for [Qwen/Qwen3.5-0.8B](https://huggingface.co/Qwen/Qwen3.5-0.8B) that turns an English question plus a database schema into a DuckDB query. It was trained only on examples whose SQL was verified by execution, and it is scored the same way: a prediction counts as correct only if it runs and returns the same rows as the reference query.
 
-This is the first supervised fine-tuning run of [duckdb-text2sql](https://github.com/bhargaviHQ/huggingface-projects/tree/main/duckdb-text2sql). The [roadmap](https://github.com/bhargaviHQ/huggingface-projects/blob/main/duckdb-text2sql/ROADMAP.md) has what comes next.
+This is the second supervised fine-tuning run of [duckdb-text2sql](https://github.com/bhargaviHQ/huggingface-projects/tree/main/duckdb-text2sql). The [roadmap](https://github.com/bhargaviHQ/huggingface-projects/blob/main/duckdb-text2sql/ROADMAP.md) has what comes next.
 
 ## Results
 
-Execution accuracy, base model and adapter evaluated in the same setup (full precision, greedy decoding, thinking off). None of the evaluation databases were used for training.
+Execution accuracy. The base model, the first run and this run were scored in the same session on the same questions (full precision, greedy decoding, thinking off). None of the evaluation databases were used for training.
 
-| Evaluation set | Questions | Base | With adapter |
-|---|---|---|---|
-| Hand-written questions over 4 DuckDB databases | 50 | 30.0% | 56.0% |
-| Spider-DuckDB validation (20 databases, random sample) | 300 | 31.0% | 62.7% |
-| DuckDB-specific validation (held-out `repos` database) | 193 | 3.1% | 89.1% |
+| Evaluation set | Questions | Base | Run 1 | Run 2 (this version) |
+|---|---|---|---|---|
+| Hand-written questions over 4 DuckDB databases | 50 | 30.0% | 56.0% | 60.0% |
+| Spider-DuckDB validation v2 (20 databases) | 895 | 33.2% | 66.3% | 66.5% |
+| DuckDB-specific validation v2 (held-out `repos` database) | 220 | 3.6% | 80.5% | 84.1% |
 
-Most of the gain is SQL that runs: on Spider validation, queries that fail with an error dropped from 124 to 59. On the hand-written set, the database with `LIST` columns went from 8% to 67%, and easy questions from 58% to 100%.
+Compared with the base model, most of the gain is SQL that runs: on Spider validation, queries that fail with an error dropped from 358 to 131.
+
+Compared with run 1, which was trained on v1 of both datasets for 2 epochs:
+
+- **Hard hand-written questions: 6 of 13**, up from 1 of 13 (the base model had 2).
+- **Per-group ranking works**: "top N per group with ties broken by Z" 18 of 18 (run 1: 6), "the most X in each group" 9 of 9 (run 1: 0). Window functions and `QUALIFY` are used more, not less.
+- **No `T1`/`T2` aliases.** Run 1 used them in 336 of 895 Spider answers; this run writes table names.
+- **Spider validation is flat** (595 against 593 correct, with 63 questions gained and 61 lost).
 
 ## Known weaknesses
 
-- **Hard questions did not improve** (2 of 13 before, 1 of 13 after). The adapter picked up the style of Spider's reference SQL: short, flat queries with `T1`/`T2` aliases. It rarely uses window functions or `QUALIFY` now, so "top N per group" and "most X per Y with ties broken by Z" questions often come back as a plain `ORDER BY`.
-- **Spider-style aliases cause errors.** Answers that use `T1`/`T2` aliases are correct 35% of the time (49 of 138), and most remaining errors are a column attached to the wrong alias.
+- **Wrong column names.** The most common error on Spider validation is a column that does not exist in the schema (90 of 131 errors), often a plausible name the question suggests (`pet_type` when the column is `pettype`). Removing the `T1`/`T2` aliases did not reduce these much (99 in run 1).
+- **Some DuckDB list and struct questions got worse** than in run 1, which saw those examples twice as often: list membership returning rows 18 of 24 (run 1: 24), list membership after a join 0 of 8 (run 1: 2), struct field filters 1 of 6 (run 1: 4).
 - **The DuckDB-specific number is optimistic.** Its validation questions come from the same templates as the training questions, on a new schema. It shows the adapter learned DuckDB's list, struct and `QUALIFY` syntax, not that it handles freely worded questions about them as well.
-- The hand-written set has only 50 questions, so 2 points is one question. This is a single training run with one seed.
+- The hand-written set has only 50 questions, so 2 points is one question. Each run used one seed.
+
+## Versions
+
+Each training run is a tag in this repository; `main` is the latest.
+
+| Tag | Data | Training | Hand-written | Spider val v2 | DuckDB-specific val v2 |
+|---|---|---|---|---|---|
+| `run1` | Spider-DuckDB v1, synthetic v1 (7,707 examples) | 2 epochs | 56.0% | 66.3% | 80.5% |
+| `run2` | Spider-DuckDB v2, synthetic v2 (7,827 examples) | 1 epoch | 60.0% | 66.5% | 84.1% |
+
+To load a specific run, pass `revision="run1"` to `PeftModel.from_pretrained`. Run 1's own model card reported 62.7% and 89.1% on the v1 validation sets; the numbers above are both runs on the v2 sets.
 
 ## Usage
 
@@ -74,16 +92,16 @@ print(tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True
 
 | | |
 |---|---|
-| Data | Spider-DuckDB train (6,339) plus the DuckDB-specific train set repeated 4 times (1,368): 7,707 examples |
+| Data | Spider-DuckDB v2 train (6,195) plus the DuckDB-specific v2 train set repeated 4 times (1,632): 7,827 examples |
 | Method | LoRA, r=16, alpha=32, dropout 0.05, on attention, linear-attention and MLP projections (10.2M trainable parameters) |
 | Loss | Cross-entropy on the answer tokens only |
-| Schedule | 2 epochs, 963 optimizer steps, batch 16, learning rate 2e-4 with 3% warmup and cosine decay |
+| Schedule | 1 epoch, 489 optimizer steps, batch 16, learning rate 2e-4 with 3% warmup and cosine decay |
 | Precision | fp16 mixed precision with fp32 weights |
-| Hardware | One Kaggle T4, about 80 minutes of training |
+| Hardware | One Kaggle T4, about 40 minutes of training |
 
-The training loss dropped sharply at the start of the second epoch (from about 0.08 to 0.04), a sign the model began memorizing examples it had already seen. Validation accuracy was still far above the base model, but a single epoch may do as well.
+The training loss went from 0.95 to about 0.09 halfway through and ended at 0.06. Run 1 trained for 2 epochs and its loss dropped sharply at the start of the second, a sign of memorization; this run uses one.
 
-`results/` in this repository has the run's configuration, loss history and every prediction with its status.
+`results/` in this repository has each run's configuration, loss history and every prediction with its status.
 
 ## License
 
