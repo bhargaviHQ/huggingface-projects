@@ -46,7 +46,7 @@ Done:
 Next:
 - [x] Run 2 data, aimed at the error analysis: Spider-DuckDB v2 (readable aliases, ties at a `LIMIT` rejected, reproducible build) and synthetic v2 (per-group ranking with tie-breaks, "most X per group")
 - [x] Run 2 training setup: 1 epoch instead of 2; full Spider validation (895); run 1 scored in the same session on the same questions (`--compare-adapter`)
-- [ ] Run 2 on Kaggle, then compare with run 1, including hard questions separately
+- [x] Run 2 on Kaggle (1 epoch, about 40 minutes), compared with run 1 in the same session: hand-written 56.0% to 60.0%, Spider validation 66.3% to 66.5%, DuckDB-specific 80.5% to 84.1%; hard questions 1 to 6 of 13; per-group ranking fixed; no `T1`/`T2` aliases. Wrong column names remain the main Spider error. Tags `run1` and `run2` in the adapter repository.
 - [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
 - [ ] Decide whether to make the adapter public
 
@@ -55,7 +55,7 @@ Next:
 - [x] Reward function built on the existing comparison code: 1.0 correct result, 0.1 runs but wrong, 0 otherwise (`reward.py`)
 - [x] Sandbox for model-written SQL: one SELECT only, no file or network access, timeout, row cap
 - [x] Offline check: re-scoring run 1's 1,086 predictions gives the same status as its evaluation for every one
-- [ ] GRPO-style training starting from the phase 2 adapter
+- [ ] GRPO-style training starting from the run 2 adapter; the main target is wrong column names on unseen schemas
 - [ ] Size the run from phase 2 timings; sampling several answers per question is the main cost on a T4
 - [ ] Compare against phase 2 on the same evaluation sets
 
@@ -70,8 +70,8 @@ Next:
 
 These affect how the results should be read.
 
-- The hand-written evaluation set has 50 questions, so one question is 2 points. Spider validation (300 questions) and synthetic validation (193) are the steadier numbers.
-- Results come from a single training run with one seed; run-to-run variation is not measured yet.
+- The hand-written evaluation set has 50 questions, so one question is 2 points. Spider validation (895 questions) and synthetic validation (220) are the steadier numbers.
+- Each run used one seed; run-to-run variation is not measured yet. Run 2 against run 1 on Spider validation (595 against 593 correct, 63 gained and 61 lost) is within that noise.
 - Synthetic questions come from templates. Synthetic validation uses the same templates on a new schema, so it partly measures familiarity with the phrasing. The hand-written set is the better test of transfer.
 - The phase 0 baseline used 4-bit GGUF models on CPU, while the fine-tuning notebook evaluates in full precision on GPU. Base and fine-tuned are compared in the same setup, but not directly with the phase 0 numbers. The GGUF step in phase 2 closes this gap.
 - Hyperparameters are reasonable defaults, not tuned.
@@ -86,3 +86,4 @@ These affect how the results should be read.
 | 2026-11-28 | LoRA training script and Kaggle notebook |
 | 2026-11-29 | CI on GitHub Actions; synthetic dataset published; first LoRA run: Spider validation 31% to 63%, hand-written 30% to 56% |
 | 2026-12-02 | Execution reward and SQL sandbox for phase 3, checked against run 1's predictions |
+| 2026-12-03 | Second LoRA run on v2 data: hard questions 1 to 6 of 13, per-group ranking fixed, Spider validation flat at 66.5% |
