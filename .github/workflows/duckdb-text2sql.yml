@@ -56,5 +56,5 @@ jobs:
           uv pip install -r requirements-train.txt -e . pytest
       - name: Run model tests
         run: |
-          .venv/bin/python -c "import torch, transformers, peft; print(torch.__version__, transformers.__version__, peft.__version__)"
-          .venv/bin/python -m pytest -q tests/test_sft_model.py
+          .venv/bin/python -c "import torch, transformers, peft, trl; print(torch.__version__, transformers.__version__, peft.__version__, trl.__version__)"
+          .venv/bin/python -m pytest -q tests/test_sft_model.py tests/test_grpo_model.py
