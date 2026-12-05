@@ -51,10 +51,13 @@ def test_grpo_moves_only_the_lora_weights(tok, tiny, questions, tmp_path):
         # model is 0 for every sample, so this test uses completion length instead
         return [-float(len(c)) for c in completions]
 
-    history = grpo.grpo_train(CFG, model, tok, questions, tmp_path / "out", reward_funcs=[shorter_is_better])
+    history, check = grpo.grpo_train(CFG, model, tok, questions, tmp_path / "out",
+                                     reward_funcs=[shorter_is_better])
     assert any("loss" in h for h in history)
     changed = {n for n, p in model.named_parameters() if not torch.equal(p, before[n])}
     assert changed and all("lora_" in n for n in changed)
+    assert check["steps"] == CFG.max_steps and check["finite_grad_steps"] == CFG.max_steps
+    assert check["lora_tensors_changed"] == len(changed) > 0
 
 
 def test_grpo_passes_the_dataset_columns_to_the_reward(tok, tiny, questions, tmp_path):
@@ -69,3 +72,11 @@ def test_grpo_passes_the_dataset_columns_to_the_reward(tok, tiny, questions, tmp
     n, dbs, golds, ordered = seen[0]
     assert n == CFG.num_generations * CFG.questions_per_step
     assert dbs == {questions[0]["db_path"]} and golds == {"SELECT count(*) FROM singer"} and ordered == {False}
+
+
+def test_update_check_counts_skipped_steps(tok, tiny):
+    model = _lora(tiny)
+    before = {n: p.detach().float().clone() for n, p in model.named_parameters() if "lora_" in n}
+    history = [{"grad_norm": float("nan"), "loss": 0.1}, {"grad_norm": 0.5, "loss": 0.1}, {"train_loss": 0.1}]
+    assert grpo.update_check(history, before, model) == {"steps": 2, "finite_grad_steps": 1,
+                                                          "lora_tensors_changed": 0, "lora_tensors": len(before)}

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import time
@@ -146,7 +147,7 @@ def grpo_args(cfg: Config, out_dir: Path, steps: int, on_gpu: bool):
 
     return GRPOConfig(
         output_dir=str(out_dir), seed=cfg.seed, report_to="none", save_strategy="no",
-        logging_steps=1 if cfg.smoke else 5,
+        logging_steps=1,
         per_device_train_batch_size=cfg.num_generations, gradient_accumulation_steps=cfg.questions_per_step,
         num_generations=cfg.num_generations, max_completion_length=cfg.max_completion_length,
         temperature=cfg.temperature, top_p=1.0, beta=cfg.beta,
@@ -157,9 +158,23 @@ def grpo_args(cfg: Config, out_dir: Path, steps: int, on_gpu: bool):
     )
 
 
-def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path, reward_funcs=None) -> list[dict]:
+def update_check(history: list[dict], before: dict, model) -> dict:
+    """Did training change the model? With fp16, the gradient scaler skips steps whose gradients
+    overflow (logged as grad_norm nan) while it lowers its scale; if every step is skipped, the
+    adapter is unchanged and the evaluation after training only repeats the one before."""
+    import torch
+
+    norms = [float(h["grad_norm"]) for h in history if "grad_norm" in h]
+    changed = sum(not torch.equal(p.detach().float(), before[n]) for n, p in model.named_parameters() if n in before)
+    return {"steps": len(norms), "finite_grad_steps": sum(math.isfinite(x) for x in norms),
+            "lora_tensors_changed": changed, "lora_tensors": len(before)}
+
+
+def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path,
+               reward_funcs=None) -> tuple[list[dict], dict]:
     """Continue training `model` (a trainable PeftModel) with GRPO. Prompts are passed as text already
-    run through the chat template, so they are exactly the prompts used in SFT and evaluation."""
+    run through the chat template, so they are exactly the prompts used in SFT and evaluation.
+    Returns the trainer's log history and update_check()."""
     import torch
     from datasets import Dataset
     from trl import GRPOTrainer
@@ -169,9 +184,13 @@ def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path, re
     steps = cfg.max_steps or max(1, len(questions) // cfg.questions_per_step)
     trainer = GRPOTrainer(model=model, reward_funcs=reward_funcs or [execution_reward], train_dataset=ds,
                           args=grpo_args(cfg, out_dir, steps, torch.cuda.is_available()), processing_class=tok)
+    before = {n: p.detach().float().clone() for n, p in model.named_parameters() if "lora_" in n}
     trainer.train()
     model.eval()
-    return trainer.state.log_history
+    check = update_check(trainer.state.log_history, before, model)
+    print(f"steps with finite gradients: {check['finite_grad_steps']} of {check['steps']}; "
+          f"LoRA tensors changed: {check['lora_tensors_changed']} of {check['lora_tensors']}")
+    return trainer.state.log_history, check
 
 
 # --------------------------------------------------------------------------- jobs
@@ -234,7 +253,9 @@ def train_job(cfg: Config, scan_spec: str, push: bool) -> dict:
     scan = [json.loads(line) for line in _scan_file(scan_spec, cfg).read_text().splitlines()]
     questions = [pool[i] for i in mixed(scan)]
     if cfg.smoke:
-        questions, cfg.max_steps = questions[:8], 2
+        # enough steps for the fp16 gradient scaler to settle, so the smoke test shows whether training
+        # actually updates the adapter (see update_check)
+        questions, cfg.max_steps = questions[:24], 6
     print(f"GRPO questions: {len(questions)} of {len(scan)} scanned (mixed results)")
 
     ecfg = sft.Config(smoke=cfg.smoke, eval_batch_size=cfg.eval_batch_size, max_new_tokens=cfg.max_new_tokens)
@@ -247,14 +268,14 @@ def train_job(cfg: Config, scan_spec: str, push: bool) -> dict:
     run_id = time.strftime("%Y%m%d-%H%M%S") + ("-smoke" if cfg.smoke else "")
     out_dir = sft.WORK / f"grpo-{run_id}"
     t0 = time.time()
-    history = grpo_train(cfg, model, tok, questions, out_dir)
+    history, check = grpo_train(cfg, model, tok, questions, out_dir)
     train_seconds = round(time.time() - t0)
     after = sft.evaluate_model(model, tok, sets, ecfg, "grpo")
 
     model.save_pretrained(out_dir / "adapter")
     tok.save_pretrained(out_dir / "adapter")
     result = {"run_id": run_id, "config": asdict(cfg), "scan": scan_spec, "train_questions": len(questions),
-              "train_seconds": train_seconds, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available()
+              "train_seconds": train_seconds, "update_check": check, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available()
               else "cpu", "history": history, "before": before["summary"], "after": after["summary"]}
     sft.RESULTS.mkdir(exist_ok=True)
     res_path, pred_path = sft.RESULTS / f"grpo_{run_id}.json", sft.RESULTS / f"grpo_{run_id}_predictions.jsonl"
