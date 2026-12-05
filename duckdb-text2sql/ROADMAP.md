@@ -47,7 +47,7 @@ Next:
 - [x] Run 2 data, aimed at the error analysis: Spider-DuckDB v2 (readable aliases, ties at a `LIMIT` rejected, reproducible build) and synthetic v2 (per-group ranking with tie-breaks, "most X per group")
 - [x] Run 2 training setup: 1 epoch instead of 2; full Spider validation (895); run 1 scored in the same session on the same questions (`--compare-adapter`)
 - [x] Run 2 on Kaggle (1 epoch, about 40 minutes), compared with run 1 in the same session: hand-written 56.0% to 60.0%, Spider validation 66.3% to 66.5%, DuckDB-specific 80.5% to 84.1%; hard questions 1 to 6 of 13; per-group ranking fixed; no `T1`/`T2` aliases. Wrong column names remain the main Spider error. Tags `run1` and `run2` in the adapter repository.
-- [ ] Merge the adapter and convert to GGUF, then score it on the same CPU setup as the phase 0 baseline
+- [x] Merge the adapter and convert to GGUF (`scripts/export_gguf.sh`), then score it on the same CPU setup as the phase 0 baseline: `Q8_0` 60.0% (same as on GPU, above the off-the-shelf 2B at 50.0%); `Q4_K_M` 46.0%, so 4-bit costs the fine-tuned model 7 of 50 questions while the base model loses none
 - [ ] Decide whether to make the adapter public
 
 ### Phase 3: reinforcement learning with execution rewards (in progress)
@@ -74,7 +74,7 @@ These affect how the results should be read.
 - The hand-written evaluation set has 50 questions, so one question is 2 points. Spider validation (895 questions) and synthetic validation (220) are the steadier numbers.
 - Each run used one seed; run-to-run variation is not measured yet. Run 2 against run 1 on Spider validation (595 against 593 correct, 63 gained and 61 lost) is within that noise.
 - Synthetic questions come from templates. Synthetic validation uses the same templates on a new schema, so it partly measures familiarity with the phrasing. The hand-written set is the better test of transfer.
-- The phase 0 baseline used 4-bit GGUF models on CPU, while the fine-tuning notebook evaluates in full precision on GPU. Base and fine-tuned are compared in the same setup, but not directly with the phase 0 numbers. The GGUF step in phase 2 closes this gap.
+- The phase 0 baseline used 4-bit GGUF models on CPU, while the fine-tuning notebook evaluates in full precision on GPU. The GGUF export closes this gap for the hand-written set: run 2 at `Q8_0` on CPU scores the same as on GPU. Spider and synthetic validation have only been scored on GPU.
 - Hyperparameters are reasonable defaults, not tuned.
 
 ## Log
@@ -88,3 +88,4 @@ These affect how the results should be read.
 | 2026-11-29 | CI on GitHub Actions; synthetic dataset published; first LoRA run: Spider validation 31% to 63%, hand-written 30% to 56% |
 | 2026-12-02 | Execution reward and SQL sandbox for phase 3, checked against run 1's predictions |
 | 2026-12-03 | Second LoRA run on v2 data: hard questions 1 to 6 of 13, per-group ranking fixed, Spider validation flat at 66.5% |
+| 2026-12-04 | GRPO scan: 553 of 1,000 training questions have mixed results; run 2 exported to GGUF, `Q8_0` matches the GPU score on CPU |

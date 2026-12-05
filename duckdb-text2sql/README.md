@@ -120,6 +120,27 @@ What changed, from `python -m text2sql.analyze_sft` on the predictions files:
 - `evals/baseline_v0.jsonl` holds 50 questions (easy / medium / hard) with reference SQL.
 - A model's SQL is **executed** and its result compared to the reference result (**execution accuracy**). Column names and column order are ignored, numbers are compared to 2 decimals, and row order only matters when the question asks for an ordering.
 
+### Running on CPU (GGUF)
+
+`scripts/export_gguf.sh` merges an adapter into the base model and converts it to GGUF for llama.cpp, so the fine-tuned model can be scored in the same CPU setup as the [baseline](#baseline-results) and served without a GPU. As a control, the base model converted by the same script scores 30.0% at `Q4_K_M`, the same as the downloaded GGUF.
+
+Run 2 on the 50 hand-written questions:
+
+| Format | Size | Overall | Hard (13) |
+|---|---|---|---|
+| Full precision on GPU (Kaggle notebook) | | 60.0% | 6 |
+| `Q8_0` | 812 MB | 60.0% | 6 |
+| `Q6_K` | 630 MB | 58.0% | 6 |
+| `Q5_K_M` | 581 MB | 56.0% | 6 |
+| `Q4_K_M` | 535 MB | 46.0% | 3 |
+
+`Q8_0` reproduces the GPU result, so llama.cpp runs the merged model faithfully. 4-bit costs the fine-tuned model 7 questions, although the base model loses none at the same level. A likely reason is that the fine-tuning changes are small next to the weights they modify, so coarse rounding erases part of them. The demo will use `Q8_0`.
+
+```bash
+LLAMA_CPP=~/llama.cpp scripts/export_gguf.sh ~/models/run2 bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run2 Q8_0
+LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models/run2/model-Q8_0.gguf
+```
+
 ### Reward for reinforcement learning
 
 `src/text2sql/reward.py` turns the same comparison into a reward for phase 3: 1.0 when the SQL returns the reference rows, 0.1 when it runs but returns something else, 0 otherwise. Nothing else earns partial credit, so the model cannot gain reward by matching the column or row count without getting the answer right. Model-written SQL runs in a sandbox: a read-only database, no file or network access, exactly one `SELECT`, a 5 second timeout, and at most one row more than the reference result is fetched.
@@ -166,6 +187,9 @@ Off-the-shelf [Qwen3.5](https://huggingface.co/Qwen) instruct models, no fine-tu
 | Qwen3.5-0.8B | 30.0% | 66.7% | 28.0% | 0.0% | 4.2 s |
 | Qwen3.5-2B | 50.0% | 75.0% | 48.0% | 30.8% | 6.1 s |
 | Qwen3.5-4B | 88.0% | 100.0% | 96.0% | 61.5% | 14.3 s |
+| Qwen3.5-0.8B + run 2 LoRA, `Q8_0` | 60.0% | 91.7% | 52.0% | 46.2% | 2.0 s |
+
+The last row is the fine-tuned model in the same setup (see [Running on CPU](#running-on-cpu-gguf)): at 0.8B it scores above the off-the-shelf 2B model, and answers faster because it returns only the SQL.
 
 What goes wrong for the small models:
 
