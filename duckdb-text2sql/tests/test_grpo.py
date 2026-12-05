@@ -41,3 +41,15 @@ def test_only_mixed_questions_are_kept_for_training():
     assert s["all"] == {"questions": 4, "always_right": 1, "never_right": 1, "mixed": 2,
                         "mean_reward": round((1.0 + 0.1 + (3 + 0.5) / 8 + (7 + 0.1) / 8) / 4, 3)}
     assert s["spider"]["questions"] == 3 and s["duckdb_synth"]["mixed"] == 1
+
+
+def test_main_uses_one_gpu(monkeypatch):
+    from text2sql import grpo
+
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setattr("sys.argv", ["grpo", "scan", "--smoke"])
+    monkeypatch.setattr(grpo, "scan_job", lambda cfg, push: None)
+    grpo.main()
+    import os
+
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"

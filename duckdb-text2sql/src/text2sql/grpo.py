@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import time
 from dataclasses import asdict, dataclass
@@ -271,6 +272,9 @@ def train_job(cfg: Config, scan_spec: str, push: bool) -> dict:
 
 
 def main() -> None:
+    # Kaggle's T4 x2 shows two GPUs; transformers' Trainer then wraps the model in nn.DataParallel,
+    # which GRPOTrainer refuses. One GPU is enough for a 0.8B model. Set before torch sees CUDA.
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("job", choices=("scan", "train"))
     ap.add_argument("--scan", help="scan file (train job): a local path or a results/ file name in the Hub repo")
