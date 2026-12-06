@@ -4,6 +4,8 @@
 
 Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org): ask a question in English, get DuckDB SQL that actually runs and returns the right answer, locally.
 
+**Try it:** [the demo runs in your browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) (no server; the model downloads once, 812 MB). **Why it is built this way:** [DESIGN.md](DESIGN.md) explains the decisions, the alternatives and what did not work.
+
 ## Status
 
 Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) has two LoRA runs; the second raises execution accuracy on unseen Spider databases from 33% to 67% and on hand-written questions from 30% to 60%, and gets 6 of 13 hard questions right (the base model gets 2); see [Fine-tuning results](#fine-tuning-results). Phase 3 (reinforcement learning) has started with the reward function. The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
@@ -143,7 +145,7 @@ LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models
 
 ### Demo
 
-[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. Gradio Spaces now need a paid Hugging Face plan, so the hosted demo is the browser version below. To run it locally:
+[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. Gradio Spaces now need a paid Hugging Face plan, so the hosted demo is the browser version below, live at [bhargavis/duckdb-text2sql](https://huggingface.co/spaces/bhargavis/duckdb-text2sql). To run it locally:
 
 ```bash
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q8_0.gguf \
