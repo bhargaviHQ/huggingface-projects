@@ -71,6 +71,12 @@ def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | N
     sandbox=True is for untrusted SQL: external access is disabled and the text must be exactly one
     SELECT-type statement (DuckDB would otherwise run every statement in "SELECT 1; SELECT 2").
     max_rows stops fetching after that many rows, so a runaway join cannot exhaust memory."""
+    return query_table(db_path, sql, timeout_s, threads, sandbox, max_rows)[1]
+
+
+def query_table(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | None = None,
+                sandbox: bool = False, max_rows: int | None = None) -> tuple[list[str], list[Row]]:
+    """Like run_query, but also returns the column names."""
     config = dict(SANDBOX_CONFIG) if sandbox else {}
     if threads is not None:
         config["threads"] = int(threads)  # set at connect: a locked configuration rejects SET later
@@ -83,6 +89,7 @@ def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | N
         timer.start()
         try:
             result = con.execute(sql)
-            return result.fetchall() if max_rows is None else result.fetchmany(max_rows)
+            rows = result.fetchall() if max_rows is None else result.fetchmany(max_rows)
+            return [d[0] for d in result.description], rows
         finally:
             timer.cancel()
