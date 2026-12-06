@@ -15,7 +15,7 @@ Phases 0 and 1 are done: a baseline evaluation and two execution-verified traini
 | 1b | DuckDB-specific examples (`LIST`/`STRUCT` columns, `QUALIFY`, dates) | Done |
 | 2 | Fine-tune a small model (LoRA / SFT) | In progress |
 | 3 | RL with execution-based rewards | In progress |
-| 4 | Hugging Face Space demo + CI/CD | Planned (CI done) |
+| 4 | Hugging Face Space demo + CI/CD | In progress (CI done) |
 
 ## Training data: Spider-DuckDB
 
@@ -139,6 +139,15 @@ Run 2 on the 50 hand-written questions:
 ```bash
 LLAMA_CPP=~/llama.cpp scripts/export_gguf.sh ~/models/run2 bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run2 Q8_0
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models/run2/model-Q8_0.gguf
+```
+
+### Demo (Hugging Face Space)
+
+[`space/`](space/) holds a Gradio app for a Hugging Face Space: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on the Space's CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. To run it locally:
+
+```bash
+LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q8_0.gguf \
+    uv run --with gradio==6.33.0 python space/app.py
 ```
 
 ### Reward for reinforcement learning
