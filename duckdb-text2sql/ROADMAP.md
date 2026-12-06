@@ -64,7 +64,8 @@ Next:
 
 - [x] GitHub Actions: test suite and model tests on every pull request
 - [x] Space app (`space/`, `demo.py`): pick one of the four evaluation databases, ask a question, see the SQL and its result; run 2 as `Q8_0` GGUF on CPU with llama.cpp, SQL in the reward's sandbox
-- [ ] Publish the GGUF and the Space
+- [x] Publish the `Q8_0` GGUF ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf))
+- [ ] Free hosted demo: a static Space where the model (llama.cpp compiled to WebAssembly) and DuckDB run in the browser; Gradio Spaces now need a paid plan
 - [ ] Let people upload their own DuckDB database
 - [ ] Release checks for the Space and dataset cards
 - [ ] Write-up: method, results, and what did not work
