@@ -1,0 +1,1 @@
+duckdb-text2sql @ git+https://github.com/bhargaviHQ/huggingface-projects.git@main#subdirectory=duckdb-text2sql

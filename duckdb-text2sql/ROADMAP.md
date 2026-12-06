@@ -13,7 +13,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 | 1b | DuckDB-specific synthetic examples | Done |
 | 2 | LoRA fine-tuning (SFT) | In progress |
 | 3 | Reinforcement learning with execution rewards | In progress |
-| 4 | Hugging Face Space demo and release | Planned (CI done) |
+| 4 | Hugging Face Space demo and release | In progress (CI done) |
 
 ### Phase 0: evaluation harness and baseline (done)
 
@@ -60,10 +60,12 @@ Next:
 - [ ] GRPO run on the mixed questions; the main target is wrong column names on unseen schemas
 - [ ] Compare against run 2 on the same evaluation sets, in the same session
 
-### Phase 4: demo and release (planned)
+### Phase 4: demo and release (in progress)
 
 - [x] GitHub Actions: test suite and model tests on every pull request
-- [ ] Hugging Face Space: pick or upload a DuckDB database, ask a question, see the SQL and its result
+- [x] Space app (`space/`, `demo.py`): pick one of the four evaluation databases, ask a question, see the SQL and its result; run 2 as `Q8_0` GGUF on CPU with llama.cpp, SQL in the reward's sandbox
+- [ ] Publish the GGUF and the Space
+- [ ] Let people upload their own DuckDB database
 - [ ] Release checks for the Space and dataset cards
 - [ ] Write-up: method, results, and what did not work
 
