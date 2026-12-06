@@ -134,16 +134,16 @@ Run 2 on the 50 hand-written questions:
 | `Q5_K_M` | 581 MB | 56.0% | 6 |
 | `Q4_K_M` | 535 MB | 46.0% | 3 |
 
-`Q8_0` reproduces the GPU result, so llama.cpp runs the merged model faithfully. 4-bit costs the fine-tuned model 7 questions, although the base model loses none at the same level. A likely reason is that the fine-tuning changes are small next to the weights they modify, so coarse rounding erases part of them. The demo will use `Q8_0`.
+`Q8_0` reproduces the GPU result, so llama.cpp runs the merged model faithfully. 4-bit costs the fine-tuned model 7 questions, although the base model loses none at the same level. A likely reason is that the fine-tuning changes are small next to the weights they modify, so coarse rounding erases part of them. `Q8_0` is published as [bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf) and used by the demo.
 
 ```bash
 LLAMA_CPP=~/llama.cpp scripts/export_gguf.sh ~/models/run2 bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run2 Q8_0
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models/run2/model-Q8_0.gguf
 ```
 
-### Demo (Hugging Face Space)
+### Demo
 
-[`space/`](space/) holds a Gradio app for a Hugging Face Space: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on the Space's CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. To run it locally:
+[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. The folder is ready to deploy as a Gradio Space, but those now need a paid Hugging Face plan, so a free hosted version that runs in the browser is planned instead. To run it locally:
 
 ```bash
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q8_0.gguf \
