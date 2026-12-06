@@ -143,11 +143,18 @@ LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models
 
 ### Demo
 
-[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. The folder is ready to deploy as a Gradio Space, but those now need a paid Hugging Face plan, so a free hosted version that runs in the browser is planned instead. To run it locally:
+[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. Gradio Spaces now need a paid Hugging Face plan, so the hosted demo is the browser version below. To run it locally:
 
 ```bash
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q8_0.gguf \
     uv run --with gradio==6.33.0 python space/app.py
+```
+
+[`web/`](web/) is the same demo running entirely in the browser, hosted as a free static Space: the model runs with [wllama](https://github.com/ngxson/wllama) (llama.cpp compiled to WebAssembly) and the SQL with [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm). `src/text2sql/web_demo.py` writes `web/data/`: the four databases as Parquet files, which the page loads into DuckDB-Wasm with the same schema the model sees, and the exact training prompt split around the question. Tests check that the rebuilt tables equal the originals and that the prompt matches training. In Chrome on an M-series Mac the model loads in about 7 seconds once cached and answers in 2 to 4 seconds, with the same SQL as `llama-server`. To run it locally (multi-threading needs the cross-origin isolation headers that the Space sets):
+
+```bash
+uv run python -m text2sql.web_demo web/data
+uv run python scripts/serve_web.py   # then open http://localhost:8000
 ```
 
 ### Reward for reinforcement learning

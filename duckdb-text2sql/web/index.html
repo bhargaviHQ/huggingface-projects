@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DuckDB text-to-SQL</title>
+<style>
+  :root {
+    --bg: #fafaf8; --panel: #ffffff; --text: #1d1d1b; --muted: #66665f; --border: #dcdcd4;
+    --accent: #b8860b; --accent-text: #ffffff; --code-bg: #f3f3ee; --error: #b3261e; --ok: #2e6b30;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --panel: #1f1f1c; --text: #ececE6; --muted: #a3a39a; --border: #3a3a35;
+      --accent: #e0b23c; --accent-text: #161614; --code-bg: #272723; --error: #ff8a80; --ok: #8fd18f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .muted { color: var(--muted); }
+  a { color: inherit; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 16px; }
+  label { font-weight: 600; display: block; margin-bottom: 6px; }
+  select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg);
+                     border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+  textarea { resize: vertical; min-height: 64px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.link { background: none; color: var(--text); padding: 4px 8px; border: 1px solid var(--border);
+                font-weight: 400; text-align: left; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .grid { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
+  @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  .examples { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  pre { background: var(--code-bg); border-radius: 6px; padding: 12px; overflow-x: auto; margin: 0;
+        font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+  details summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
+  progress { width: 100%; height: 8px; }
+  .status { margin: 10px 0; }
+  .status.error { color: var(--error); }
+  .table-wrap { overflow-x: auto; max-height: 420px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DuckDB text-to-SQL with a 0.8B model</h1>
+  <p class="muted">
+    Qwen3.5-0.8B fine-tuned with LoRA to write DuckDB SQL. Everything runs in your browser: the model with
+    <a href="https://github.com/ngxson/wllama">wllama</a> (llama.cpp compiled to WebAssembly) and the query with
+    <a href="https://github.com/duckdb/duckdb-wasm">DuckDB-Wasm</a>. On 50 hand-written evaluation questions over
+    these databases it gets 60% right; the base model gets 30%.
+    <a href="https://github.com/bhargaviHQ/huggingface-projects/tree/main/duckdb-text2sql">Code and results</a>.
+  </p>
+
+  <div class="panel" id="model-panel">
+    <div class="row">
+      <button id="load">Load the model (812 MB)</button>
+      <span class="muted" id="model-status">Downloaded once, then cached by your browser.</span>
+    </div>
+    <progress id="progress" max="1" value="0" hidden></progress>
+  </div>
+
+  <div class="panel grid">
+    <div>
+      <label for="db">Database</label>
+      <select id="db"></select>
+      <details><summary>Schema</summary><pre id="schema"></pre></details>
+    </div>
+    <div>
+      <label for="question">Question</label>
+      <textarea id="question" placeholder="How many customers are from Germany?"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="run" disabled>Generate and run</button>
+        <span class="muted" id="run-hint">Load the model first.</span>
+      </div>
+      <div class="muted" style="margin-top:12px">Examples (questions it answers correctly):</div>
+      <div class="examples" id="examples"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="result-panel" hidden>
+    <label>Generated SQL</label>
+    <pre id="sql"></pre>
+    <div class="status" id="status"></div>
+    <div class="table-wrap" id="table-wrap" hidden><table id="table"></table></div>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
