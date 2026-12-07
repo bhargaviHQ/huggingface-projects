@@ -241,3 +241,10 @@ LLAMA_SERVER=~/llama.cpp/build/bin/llama-server \
 ```
 
 The script runs on CPU by default (`LLAMA_ARGS="-ngl 0 --device none"`). On macOS 13 the Metal backend crashed while loading these models, so GPU offload is opt-in (`LLAMA_ARGS="-ngl 99"`).
+
+Each run writes its predictions to `results/`. The table above is built from those files, and `diff` compares two runs question by question (base to run 2: 17 questions gained, 2 lost):
+
+```bash
+uv run python -m text2sql.report table "Qwen3.5-0.8B=results/Qwen3.5-0.8B-Q4_K_M_<timestamp>.jsonl" ...
+uv run python -m text2sql.report diff results/<base>.jsonl results/<run2>.jsonl
+```
