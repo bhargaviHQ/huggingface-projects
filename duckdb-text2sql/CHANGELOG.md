@@ -1,0 +1,35 @@
+# Changelog
+
+## 1.0.0 (2026-12-07)
+
+First release. The model is run 2: Qwen3.5-0.8B with a LoRA adapter, published merged as a `Q8_0` GGUF and running in a browser demo. Numbers are execution accuracy: a query counts only if it runs and returns the reference rows.
+
+| Evaluation set | Base | v1.0 (run 2) |
+|---|---|---|
+| Hand-written questions, 4 DuckDB databases (50) | 30.0% | 60.0% |
+| Spider-DuckDB validation v2, 20 unseen databases (895) | 33.2% | 66.5% |
+| DuckDB-specific validation v2, held-out database (220) | 3.6% | 84.1% |
+
+### Evaluation
+- 50 hand-written questions over 4 deterministic DuckDB databases, scored by execution (#1, #2).
+- Baseline for Qwen3.5 0.8B, 2B and 4B as GGUF on CPU (#2).
+- `text2sql.report`: results tables and run-by-run comparisons from saved predictions.
+
+### Data
+- Spider converted to DuckDB, each query kept only if both engines return the same result; v2 rejects ties at a `LIMIT` and replaces `T1`/`T2` aliases (#3, #11). Published as `bhargavis/spider-duckdb`.
+- DuckDB-specific examples with `LIST`, `STRUCT` and `QUALIFY`, each checked against a second query; v2 adds per-group ranking (#4, #12). Published as `bhargavis/duckdb-text2sql-synth`.
+
+### Training
+- LoRA fine-tuning script and Kaggle notebook (#5, #8, #13); run 1 and run 2 with error analysis (#10, #15).
+- Execution reward and SQL sandbox (#14); GRPO scan and training jobs (#16, #18). The full GRPO run is not part of this release.
+
+### Running the model
+- GGUF export and CPU results: `Q8_0` matches the GPU result, 4-bit loses 7 of 50 (#17).
+- Gradio demo for a server with llama.cpp (#20, #21).
+- Browser demo as a free static Space, with own CSV, Parquet or JSON files, editable SQL and a button to remove the cached model (#22, #24).
+
+### Engineering
+- Tests in GitHub Actions: Python, model tests on a tiny model, and Node tests for the browser demo (#6, #24).
+- A test that keeps email addresses, home-directory paths and tokens out of tracked files.
+- `text2sql.release`: checks that the cards and Space files on the Hub match the repository.
+- Design notes (#23) and roadmap (#9).

@@ -62,3 +62,14 @@ def test_no_personal_data_or_secrets_in_tracked_files():
             continue
         problems += [f"{path.relative_to(PROJECT)}: {p}" for p in find_problems(text)]
     assert not problems, "\n".join(problems)
+
+
+def test_version_is_consistent():
+    """pyproject, the package and the newest changelog entry name the same version."""
+    import tomllib
+
+    import text2sql
+
+    version = tomllib.loads((PROJECT / "pyproject.toml").read_text())["project"]["version"]
+    newest = re.search(r"^## (\S+)", (PROJECT / "CHANGELOG.md").read_text(), re.M).group(1)
+    assert version == text2sql.__version__ == newest
