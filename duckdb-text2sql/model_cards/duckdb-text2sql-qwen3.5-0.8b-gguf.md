@@ -23,6 +23,8 @@ datasets:
 |---|---|
 | `duckdb-text2sql-qwen3.5-0.8b-run2-Q8_0.gguf` | 812 MB |
 
+**Try it without installing anything:** the [duckdb-text2sql Space](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) runs this file in your browser with [wllama](https://github.com/ngxson/wllama) and runs the SQL with DuckDB-Wasm, on four example databases or on CSV, Parquet or JSON files you load yourself. This file is the v1.0 release of the project.
+
 ## Results
 
 Execution accuracy on 50 hand-written questions over four DuckDB databases (a prediction counts only if it runs and returns the reference rows), llama.cpp on CPU, thinking off, temperature 0:
@@ -60,6 +62,13 @@ Question: Which singers have 'jazz' among their genres?
 ```
 
 Model-written SQL should run read-only and sandboxed; see `src/text2sql/compare.py` in the [code repository](https://github.com/bhargaviHQ/huggingface-projects/tree/main/duckdb-text2sql) for the setup used here.
+
+## Limitations
+
+- **Made-up column names** are the most common error on schemas it has not seen: a plausible name the question suggests instead of the one in the schema. Check the SQL before trusting the result; running it, as the demo does, catches most of these as errors.
+- **Questions about your own data** are harder than the evaluation sets suggest. The model has seen only Spider and the project's own databases, so unusual naming or wide schemas lower accuracy.
+- **Long schemas**: the prompt is the full `CREATE TABLE` text, so schemas with many tables or columns use up the context and can confuse a 0.8B model.
+- **Generated SQL is untrusted input.** Run it read-only, as one `SELECT`, with a timeout.
 
 ## How it was made
 
