@@ -2,7 +2,7 @@
 // prompt come from data/manifest.json, built by `python -m text2sql.web_demo web/data`.
 import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/+esm';
-import { cell, extractSql } from './lib.js';
+import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from './lib.js';
 
 const WLLAMA_WASM = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm';
 const TIMEOUT_MS = 10000;
@@ -45,6 +45,32 @@ function openExamples() {
   });
 }
 
+// The visitor's own files, one table per file, in a fresh instance each time files are chosen.
+// The browser reads the files through DuckDB's virtual file system; nothing leaves the page.
+async function openFiles(files) {
+  const tables = [];
+  let schema = '';
+  const opened = await openDatabase(async (db, conn) => {
+    for (const [i, f] of [...files].entries()) {
+      const reader = readerFor(f.name);
+      if (!reader) throw new Error(`${f.name} is not a CSV, Parquet or JSON file`);
+      const name = tableName(f.name, tables.map((t) => t.name));
+      const vfile = `upload_${i}.${f.name.split('.').pop().toLowerCase()}`;
+      await db.registerFileHandle(vfile, f, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+      try {
+        await conn.query(`CREATE TABLE ${name} AS SELECT * FROM ${reader}('${vfile}')`);
+      } catch (e) {
+        throw new Error(`could not read ${f.name}: ${String(e.message || e).split('\n')[0]}`);
+      }
+      const rows = (await conn.query(`SELECT count(*)::INTEGER AS n FROM ${name}`)).getChildAt(0).get(0);
+      tables.push({ name, file: f.name, rows });
+    }
+    const sqls = (await conn.query('SELECT sql FROM duckdb_tables() ORDER BY table_name')).getChildAt(0).toArray();
+    schema = schemaDdl(sqls);
+  });
+  return { ...opened, tables, schema };
+}
+
 async function isSingleSelect(conn, sql) {
   const stmt = await conn.prepare('SELECT json_serialize_sql(?::VARCHAR) AS j');
   try {
@@ -56,7 +82,7 @@ async function isSingleSelect(conn, sql) {
 }
 
 async function runSql(conn, dbName, sql) {
-  await conn.query(`USE ${dbName}`);
+  if (dbName) await conn.query(`USE ${dbName}`);
   if (!(await isSingleSelect(conn, sql))) throw new Error('Not run: the demo only runs a single SELECT query.');
   const timer = setTimeout(() => conn.cancelSent(), TIMEOUT_MS);
   try {
