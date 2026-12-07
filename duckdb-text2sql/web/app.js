@@ -12,8 +12,9 @@ const manifest = await (await fetch('data/manifest.json')).json();
 // ?model=<url> loads another GGUF (used for local testing)
 const modelUrl = new URL(new URLSearchParams(location.search).get('model') || manifest.model_url, location.href).href;
 
-// ---- DuckDB: one in-memory database per example database, rebuilt from schema + Parquet
-async function startDuckDB() {
+// ---- DuckDB. Each database runs in its own DuckDB instance: `load` fills it, then file access is
+// turned off and the configuration locked, so generated SQL cannot read or change anything else.
+async function openDatabase(load) {
   const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
   const workerUrl = URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
   const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
@@ -21,20 +22,27 @@ async function startDuckDB() {
   URL.revokeObjectURL(workerUrl);
   await db.open({ query: { castBigIntToDouble: true, castDecimalToDouble: true } });
   const conn = await db.connect();
-  for (const [name, d] of Object.entries(manifest.databases)) {
-    await conn.query(`ATTACH ':memory:' AS ${name}`);
-    await conn.query(`USE ${name}`);
-    await conn.query(d.schema);
-    for (const t of d.tables) {
-      const file = `${name}_${t.name}.parquet`;
-      await db.registerFileURL(file, new URL(`data/${t.file}`, location.href).href, duckdb.DuckDBDataProtocol.HTTP, false);
-      await conn.query(`INSERT INTO ${t.name} SELECT * FROM read_parquet('${file}')`);
-    }
-  }
+  await load(db, conn);
   await conn.query('SELECT json_serialize_sql(\'SELECT 1\')'); // loads the json extension before locking
   await conn.query('SET enable_external_access = false');
   await conn.query('SET lock_configuration = true');
-  return conn;
+  return { db, conn };
+}
+
+// The example databases, rebuilt from schema + Parquet, one attached in-memory database each
+function openExamples() {
+  return openDatabase(async (db, conn) => {
+    for (const [name, d] of Object.entries(manifest.databases)) {
+      await conn.query(`ATTACH ':memory:' AS ${name}`);
+      await conn.query(`USE ${name}`);
+      await conn.query(d.schema);
+      for (const t of d.tables) {
+        const file = `${name}_${t.name}.parquet`;
+        await db.registerFileURL(file, new URL(`data/${t.file}`, location.href).href, duckdb.DuckDBDataProtocol.HTTP, false);
+        await conn.query(`INSERT INTO ${t.name} SELECT * FROM read_parquet('${file}')`);
+      }
+    }
+  });
 }
 
 async function isSingleSelect(conn, sql) {
@@ -87,8 +95,8 @@ function showDb() {
 dbSelect.onchange = showDb;
 showDb();
 
-const conn = startDuckDB();
-conn.catch((e) => { $('model-status').textContent = 'DuckDB failed to start: ' + e.message; });
+const examples = openExamples();
+examples.catch((e) => { $('model-status').textContent = 'DuckDB failed to start: ' + e.message; });
 
 let wllama = null;
 async function loadModel() {
@@ -158,7 +166,7 @@ async function run() {
     const sql = extractSql(out.choices[0].text);
     $('sql').textContent = sql;
     setStatus('Running...');
-    const { fields, rows } = await runSql(await conn, dbSelect.value, sql);
+    const { fields, rows } = await runSql((await examples).conn, dbSelect.value, sql);
     const more = rows.length > manifest.max_rows;
     showTable(fields, rows.slice(0, manifest.max_rows));
     const n = Math.min(rows.length, manifest.max_rows);
