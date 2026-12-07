@@ -36,6 +36,9 @@
   .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .grid { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
   @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  .small { font-size: 13px; }
+  .upload { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+  input[type=file] { width: 100%; font: inherit; font-size: 13px; color: var(--muted); }
   .examples { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   pre { background: var(--code-bg); border-radius: 6px; padding: 12px; overflow-x: auto; margin: 0;
         font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
@@ -75,6 +78,12 @@
       <label for="db">Database</label>
       <select id="db"></select>
       <details><summary>Schema</summary><pre id="schema"></pre></details>
+      <div class="upload">
+        <label for="files">Or use your own files</label>
+        <input type="file" id="files" multiple accept=".csv,.tsv,.txt,.parquet,.json,.jsonl,.ndjson">
+        <p class="muted small" id="files-status" style="margin-top:6px">CSV, Parquet or JSON, one table per file.
+          The files are read by DuckDB in this page and never uploaded anywhere.</p>
+      </div>
     </div>
     <div>
       <label for="question">Question</label>
@@ -83,7 +92,7 @@
         <button id="run" disabled>Generate and run</button>
         <span class="muted" id="run-hint">Load the model first.</span>
       </div>
-      <div class="muted" style="margin-top:12px">Examples (questions it answers correctly):</div>
+      <div class="muted" style="margin-top:12px" id="examples-label">Examples (questions it answers correctly):</div>
       <div class="examples" id="examples"></div>
     </div>
   </div>
