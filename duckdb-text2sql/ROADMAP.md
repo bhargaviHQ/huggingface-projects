@@ -67,7 +67,10 @@ Next:
 - [x] Publish the `Q8_0` GGUF ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf))
 - [x] Browser demo (`web/`, `web_demo.py`): the model (wllama, llama.cpp compiled to WebAssembly) and DuckDB-Wasm run in the visitor's browser, so it can be a free static Space; Gradio Spaces now need a paid plan
 - [x] Browser demo published as a free static Space: [bhargavis/duckdb-text2sql](https://huggingface.co/spaces/bhargavis/duckdb-text2sql)
-- [ ] Let people upload their own DuckDB database
+- [x] Let people use their own data in the browser demo: CSV, Parquet or JSON files, one table per file, read in the page and never uploaded
+- [x] Edit the generated SQL and run it again; a button to remove the cached model
+- [x] Node tests for the page's helpers (`web/lib.test.js`), run in CI
+- [ ] Accept `.duckdb` database files too (needs a DuckDB-Wasm release that reads files from the current Python DuckDB)
 - [ ] Release checks for the Space and dataset cards
 - [x] Design notes: decisions, alternatives and what did not work ([DESIGN.md](DESIGN.md))
 - [ ] Write-up of the final results, after the GRPO run
