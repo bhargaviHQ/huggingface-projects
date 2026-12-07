@@ -8,15 +8,15 @@ Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org
 
 ## Status
 
-Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) has two LoRA runs; the second raises execution accuracy on unseen Spider databases from 33% to 67% and on hand-written questions from 30% to 60%, and gets 6 of 13 hard questions right (the base model gets 2); see [Fine-tuning results](#fine-tuning-results). Phase 3 (reinforcement learning) has started with the reward function. The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
+Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) has two LoRA runs; the second raises execution accuracy on unseen Spider databases from 33% to 67% and on hand-written questions from 30% to 60%, and gets 6 of 13 hard questions right (the base model gets 2); see [Fine-tuning results](#fine-tuning-results). Phase 3 (reinforcement learning) is built and smoke-tested but the full run has not been done, so v1.0 ships run 2; see [Reinforcement learning](#reinforcement-learning-paused). The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
 
 | Phase | What | Status |
 |---|---|---|
 | 0 | Eval harness + 50 hand-written questions, baseline off-the-shelf models | Done |
 | 1a | Spider converted to DuckDB, every query verified by execution | Done |
 | 1b | DuckDB-specific examples (`LIST`/`STRUCT` columns, `QUALIFY`, dates) | Done |
-| 2 | Fine-tune a small model (LoRA / SFT) | In progress |
-| 3 | RL with execution-based rewards | In progress |
+| 2 | Fine-tune a small model (LoRA / SFT) | Done (run 2) |
+| 3 | RL with execution-based rewards | Paused: built and smoke-tested, full run not done |
 | 4 | Hugging Face Space demo + CI/CD | In progress (CI done) |
 
 ## Training data: Spider-DuckDB
@@ -175,7 +175,7 @@ As a check, re-scoring every prediction from the first fine-tuning run with the 
 uv run --with huggingface_hub python -m text2sql.reward results/sft_<run_id>_predictions.jsonl --data-revision v1
 ```
 
-### Reinforcement learning (in progress)
+### Reinforcement learning (paused)
 
 `src/text2sql/grpo.py` continues training the run 2 adapter with GRPO (TRL's `GRPOTrainer`) and this reward. For each question it samples 8 answers and moves the model towards the ones that scored above the group's average, so a question where all 8 answers score the same teaches nothing. Run 2 was trained on these same questions and probably answers most of them right every time, so a first job scans 1,000 training questions and keeps those with mixed results; the second job trains on them and scores run 2 and the new adapter on the same evaluation sets. Both run on a Kaggle T4 from [`notebooks/kaggle_grpo.ipynb`](notebooks/kaggle_grpo.ipynb). The model tests check, on a tiny Qwen3.5, that GRPO updates only the LoRA weights and that the reward receives each question's database and reference SQL:
 
@@ -183,6 +183,8 @@ uv run --with huggingface_hub python -m text2sql.reward results/sft_<run_id>_pre
 uv run --with torch==2.11.0 --with transformers==5.23.0 --with peft==0.21.3 --with trl==1.19.0 --with accelerate \
     pytest tests/test_grpo_model.py
 ```
+
+Status: the scan ran (553 of 1,000 questions have mixed results; run 2 gets at least one of 8 samples right for 946 of them but all 8 for only 393), and a 6-step smoke test on Kaggle updated every LoRA tensor. The full training run has not completed, because the Kaggle session stayed queued for a GPU, so it is left for after v1.0. [DESIGN.md](DESIGN.md#status-built-and-tested-full-run-not-finished) has the details.
 
 ## Quickstart
 
