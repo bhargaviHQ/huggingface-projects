@@ -22,7 +22,12 @@ async function openDatabase(load) {
   URL.revokeObjectURL(workerUrl);
   await db.open({ query: { castBigIntToDouble: true, castDecimalToDouble: true } });
   const conn = await db.connect();
-  await load(db, conn);
+  try {
+    await load(db, conn);
+  } catch (e) {
+    await db.terminate();
+    throw e;
+  }
   await conn.query('SELECT json_serialize_sql(\'SELECT 1\')'); // loads the json extension before locking
   await conn.query('SET enable_external_access = false');
   await conn.query('SET lock_configuration = true');
@@ -104,12 +109,27 @@ async function runSql(conn, dbName, sql) {
 }
 
 // ---- UI
+const OWN = 'own-files';  // value of the database option for the visitor's own files
+let own = null;           // { db, conn, tables, schema } once files are loaded
 const dbSelect = $('db');
 for (const name of Object.keys(manifest.databases)) dbSelect.add(new Option(name, name));
+
+function showSchema(schema) {
+  $('schema').textContent = schema.replaceAll(';;', ';').replaceAll(', ', ',\n    ').replaceAll('(', '(\n    ');
+}
+
 function showDb() {
-  const d = manifest.databases[dbSelect.value];
-  $('schema').textContent = d.schema.replaceAll(';;', ';').replaceAll(', ', ',\n    ').replaceAll('(', '(\n    ');
   const box = $('examples');
+  if (dbSelect.value === OWN) {
+    showSchema(own.schema);
+    $('examples-label').textContent = 'The model never saw your data in training, so expect more mistakes than on the examples. '
+      + 'Questions work best when they use the table and column names.';
+    box.replaceChildren();
+    return;
+  }
+  const d = manifest.databases[dbSelect.value];
+  showSchema(d.schema);
+  $('examples-label').textContent = 'Examples (questions it answers correctly):';
   box.replaceChildren(...d.examples.map((q) => {
     const b = document.createElement('button');
     b.className = 'link';
@@ -120,6 +140,26 @@ function showDb() {
 }
 dbSelect.onchange = showDb;
 showDb();
+
+$('files').onchange = async () => {
+  const files = $('files').files;
+  if (!files.length) return;
+  $('files').disabled = true;
+  $('files-status').textContent = 'Reading...';
+  try {
+    const next = await openFiles(files);
+    if (own) await own.db.terminate();
+    own = next;
+    if (!dbSelect.querySelector(`option[value="${OWN}"]`)) dbSelect.add(new Option('your files', OWN));
+    dbSelect.value = OWN;
+    showDb();
+    $('files-status').textContent = 'Loaded ' + own.tables.map((t) => `${t.name} (${t.rows} rows)`).join(', ') + '.';
+  } catch (e) {
+    $('files-status').textContent = 'Could not load: ' + String(e.message || e).split('\n')[0];
+  } finally {
+    $('files').disabled = false;
+  }
+};
 
 const examples = openExamples();
 examples.catch((e) => { $('model-status').textContent = 'DuckDB failed to start: ' + e.message; });
@@ -177,7 +217,10 @@ function showTable(fields, rows) {
 async function run() {
   const question = $('question').value.trim();
   if (!question || !wllama) return;
-  const d = manifest.databases[dbSelect.value];
+  const target = dbSelect.value === OWN
+    ? { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) }
+    : { conn: (await examples).conn, name: dbSelect.value,
+        prompt: manifest.databases[dbSelect.value].prompt_head + question + manifest.databases[dbSelect.value].prompt_tail };
   $('run').disabled = true;
   $('result-panel').hidden = false;
   $('table-wrap').hidden = true;
@@ -186,13 +229,13 @@ async function run() {
   const start = performance.now();
   try {
     const out = await wllama.createCompletion({
-      prompt: d.prompt_head + question + d.prompt_tail,
+      prompt: target.prompt,
       max_tokens: manifest.max_new_tokens, temperature: 0, stop: manifest.stop,
     });
     const sql = extractSql(out.choices[0].text);
     $('sql').textContent = sql;
     setStatus('Running...');
-    const { fields, rows } = await runSql((await examples).conn, dbSelect.value, sql);
+    const { fields, rows } = await runSql(target.conn, target.name, sql);
     const more = rows.length > manifest.max_rows;
     showTable(fields, rows.slice(0, manifest.max_rows));
     const n = Math.min(rows.length, manifest.max_rows);
