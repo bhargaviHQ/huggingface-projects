@@ -28,6 +28,8 @@
   select, textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg);
                      border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
   textarea { resize: vertical; min-height: 64px; }
+  textarea.code { background: var(--code-bg); border-color: transparent; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  button.secondary { background: none; color: var(--text); border: 1px solid var(--border); font-weight: 400; }
   button { font: inherit; font-weight: 600; border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer;
            background: var(--accent); color: var(--accent-text); }
   button:disabled { opacity: 0.5; cursor: default; }
@@ -98,8 +100,12 @@
   </div>
 
   <div class="panel" id="result-panel" hidden>
-    <label>Generated SQL</label>
-    <pre id="sql"></pre>
+    <label for="sql">Generated SQL</label>
+    <textarea id="sql" class="code" spellcheck="false" rows="3"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="rerun" class="secondary">Run this SQL</button>
+      <span class="muted small">You can fix the query and run it again.</span>
+    </div>
     <div class="status" id="status"></div>
     <div class="table-wrap" id="table-wrap" hidden><table id="table"></table></div>
   </div>

@@ -215,44 +215,74 @@ function showTable(fields, rows) {
   $('table-wrap').hidden = false;
 }
 
+// The selected database: its connection, the name to USE, and the prompt for a question
+async function target(question) {
+  if (dbSelect.value === OWN) return { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) };
+  const d = manifest.databases[dbSelect.value];
+  return { conn: (await examples).conn, name: dbSelect.value, prompt: d.prompt_head + question + d.prompt_tail };
+}
+
+function busy(on) {
+  $('run').disabled = on || !wllama;
+  $('rerun').disabled = on;
+}
+
+async function execute(t, sql, start) {
+  setStatus('Running...');
+  $('table-wrap').hidden = true;
+  const { fields, rows } = await runSql(t.conn, t.name, sql);
+  const more = rows.length > manifest.max_rows;
+  showTable(fields, rows.slice(0, manifest.max_rows));
+  const n = Math.min(rows.length, manifest.max_rows);
+  setStatus(`${n}${more ? '+' : ''} row${n === 1 ? '' : 's'}${more ? ` (showing the first ${manifest.max_rows})` : ''}`
+            + ` | ${((performance.now() - start) / 1000).toFixed(1)} s`);
+}
+
 async function run() {
   const question = $('question').value.trim();
   if (!question || !wllama) return;
-  const target = dbSelect.value === OWN
-    ? { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) }
-    : { conn: (await examples).conn, name: dbSelect.value,
-        prompt: manifest.databases[dbSelect.value].prompt_head + question + manifest.databases[dbSelect.value].prompt_tail };
-  $('run').disabled = true;
+  const t = await target(question);
+  busy(true);
   $('result-panel').hidden = false;
   $('table-wrap').hidden = true;
-  $('sql').textContent = '';
+  $('sql').value = '';
   setStatus('Generating...');
   const start = performance.now();
   try {
     // A wide schema from the visitor's files can be longer than the model's context
-    const tokens = (await wllama.tokenize(target.prompt)).length;
+    const tokens = (await wllama.tokenize(t.prompt)).length;
     if (tokens + manifest.max_new_tokens > N_CTX) {
       throw new Error(`the schema is too long for the model (the prompt is ${tokens} tokens, the limit is `
                       + `${N_CTX - manifest.max_new_tokens}). Try fewer files or files with fewer columns.`);
     }
     const out = await wllama.createCompletion({
-      prompt: target.prompt,
+      prompt: t.prompt,
       max_tokens: manifest.max_new_tokens, temperature: 0, stop: manifest.stop,
     });
     const sql = extractSql(out.choices[0].text);
-    $('sql').textContent = sql;
-    setStatus('Running...');
-    const { fields, rows } = await runSql(target.conn, target.name, sql);
-    const more = rows.length > manifest.max_rows;
-    showTable(fields, rows.slice(0, manifest.max_rows));
-    const n = Math.min(rows.length, manifest.max_rows);
-    setStatus(`${n}${more ? '+' : ''} row${n === 1 ? '' : 's'}${more ? ` (showing the first ${manifest.max_rows})` : ''}`
-              + ` | ${((performance.now() - start) / 1000).toFixed(1)} s`);
+    $('sql').value = sql;
+    await execute(t, sql, start);
   } catch (e) {
     setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
   } finally {
-    $('run').disabled = false;
+    busy(false);
+  }
+}
+
+// Run the SQL box as edited by the visitor, with the same single-SELECT and row limits
+async function rerun() {
+  const sql = extractSql($('sql').value);
+  if (!sql) return;
+  busy(true);
+  try {
+    await execute(await target(''), sql, performance.now());
+  } catch (e) {
+    setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
+  } finally {
+    busy(false);
   }
 }
 $('run').onclick = run;
+$('rerun').onclick = rerun;
+$('sql').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) rerun(); });
 $('question').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) run(); });
