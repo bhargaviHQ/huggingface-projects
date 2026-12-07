@@ -1,5 +1,5 @@
 // Pure helpers for the browser demo, kept free of DOM and network code so Node can test them
-// (node --test web/).
+// (node --test 'web/*.test.js').
 
 // Same rules as text2sql.prompt.extract_sql
 export function extractSql(text) {
