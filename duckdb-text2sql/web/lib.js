@@ -31,3 +31,32 @@ export function cell(v, type) {
   }
   return String(v);
 }
+
+// A SQL table name for an uploaded file: "Sales 2024.csv" -> sales_2024. Names already in `taken`
+// get a numeric suffix.
+export function tableName(fileName, taken = []) {
+  let base = fileName.replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!base) base = 'data';
+  if (/^[0-9]/.test(base)) base = 't_' + base;
+  let name = base;
+  for (let i = 2; taken.includes(name); i++) name = `${base}_${i}`;
+  return name;
+}
+
+// The file formats the upload accepts, by extension, and the DuckDB function that reads each.
+export const READERS = { csv: 'read_csv', tsv: 'read_csv', txt: 'read_csv', parquet: 'read_parquet', json: 'read_json', jsonl: 'read_json', ndjson: 'read_json' };
+
+export function readerFor(fileName) {
+  return READERS[fileName.split('.').pop().toLowerCase()] ?? null;
+}
+
+// Same text as text2sql.schemas.schema_ddl, from the `sql` column of duckdb_tables()
+// ordered by table name.
+export function schemaDdl(tableSqls) {
+  return tableSqls.map((s) => s + ';').join('\n');
+}
+
+// The training prompt for a schema and question, from the manifest's prompt template.
+export function buildPrompt(template, schema, question) {
+  return template.before_schema + schema + template.before_question + question + template.after_question;
+}
