@@ -6,6 +6,7 @@ import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from '
 
 const WLLAMA_WASM = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm';
 const TIMEOUT_MS = 10000;
+const N_CTX = 4096; // model context in tokens: prompt plus generated SQL
 const $ = (id) => document.getElementById(id);
 
 const manifest = await (await fetch('data/manifest.json')).json();
@@ -172,7 +173,7 @@ async function loadModel() {
   try {
     const w = new Wllama({ default: WLLAMA_WASM }, { suppressNativeLog: true });
     await w.loadModelFromUrl(modelUrl, {
-      n_ctx: 4096,
+      n_ctx: N_CTX,
       progressCallback: ({ loaded, total }) => {
         $('progress').value = total ? loaded / total : 0;
         $('model-status').textContent = `Downloading: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
@@ -228,6 +229,12 @@ async function run() {
   setStatus('Generating...');
   const start = performance.now();
   try {
+    // A wide schema from the visitor's files can be longer than the model's context
+    const tokens = (await wllama.tokenize(target.prompt)).length;
+    if (tokens + manifest.max_new_tokens > N_CTX) {
+      throw new Error(`the schema is too long for the model (the prompt is ${tokens} tokens, the limit is `
+                      + `${N_CTX - manifest.max_new_tokens}). Try fewer files or files with fewer columns.`);
+    }
     const out = await wllama.createCompletion({
       prompt: target.prompt,
       max_tokens: manifest.max_new_tokens, temperature: 0, stop: manifest.stop,
