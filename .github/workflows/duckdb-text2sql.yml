@@ -38,6 +38,18 @@ jobs:
       - name: Run tests
         run: uv run --locked pytest -q
 
+  web-tests:
+    name: Browser demo tests (Node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run web tests
+        run: node --test 'web/*.test.js'
+
   model-tests:
     name: Model tests (CPU torch)
     runs-on: ubuntu-latest
