@@ -4,7 +4,7 @@
 
 Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org): ask a question in English, get DuckDB SQL that actually runs and returns the right answer, locally.
 
-**Try it:** [the demo runs in your browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) (no server; the model downloads once, 812 MB). **Why it is built this way:** [DESIGN.md](DESIGN.md) explains the decisions, the alternatives and what did not work.
+**Release:** v1.0, with run 2 as the model; see [CHANGELOG.md](CHANGELOG.md). **Try it:** [the demo runs in your browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) (no server; the model downloads once, 812 MB). **Why it is built this way:** [DESIGN.md](DESIGN.md) explains the decisions, the alternatives and what did not work.
 
 ## Status
 
@@ -17,7 +17,7 @@ Phases 0 and 1 are done: a baseline evaluation and two execution-verified traini
 | 1b | DuckDB-specific examples (`LIST`/`STRUCT` columns, `QUALIFY`, dates) | Done |
 | 2 | Fine-tune a small model (LoRA / SFT) | Done (run 2) |
 | 3 | RL with execution-based rewards | Paused: built and smoke-tested, full run not done |
-| 4 | Hugging Face Space demo + CI/CD | In progress (CI done) |
+| 4 | Hugging Face Space demo + CI/CD | Done |
 
 ## Training data: Spider-DuckDB
 
@@ -202,6 +202,16 @@ Results are written to `results/` (git-ignored). After changing comparison rules
 
 ```bash
 uv run python -m text2sql.evaluate --rescore results/<run>.jsonl
+```
+
+### Releasing
+
+Model and dataset cards and the Space files are kept in this repository and uploaded to the Hub. Before tagging a release, check that what is on the Hub is what is here, and update the version in `pyproject.toml`, `src/text2sql/__init__.py` and `CHANGELOG.md` together (a test checks they agree):
+
+```bash
+uv run pytest -q
+node --test 'web/*.test.js'
+uv run python -m text2sql.release   # read-only; lists any Hub file that differs
 ```
 
 ## Baseline results

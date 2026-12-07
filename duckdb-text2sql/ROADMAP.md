@@ -13,7 +13,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 | 1b | DuckDB-specific synthetic examples | Done |
 | 2 | LoRA fine-tuning (SFT) | Done (run 2 is the v1.0 model) |
 | 3 | Reinforcement learning with execution rewards | Paused: built and smoke-tested, full run not done |
-| 4 | Hugging Face Space demo and release | In progress (CI done) |
+| 4 | Hugging Face Space demo and release | Done (v1.0) |
 
 ### Phase 0: evaluation harness and baseline (done)
 
@@ -65,7 +65,7 @@ Everything is built and tested, but the full training run did not complete (the 
 - [ ] Try picking among several samples at inference time by running them (the scan shows at least one of 8 is right for 946 of 1,000 questions, all 8 for only 393)
 - [ ] Compare against run 2 on the same evaluation sets, in the same session
 
-### Phase 4: demo and release (in progress)
+### Phase 4: demo and release (done)
 
 - [x] GitHub Actions: test suite and model tests on every pull request
 - [x] Space app (`space/`, `demo.py`): pick one of the four evaluation databases, ask a question, see the SQL and its result; run 2 as `Q8_0` GGUF on CPU with llama.cpp, SQL in the reward's sandbox
@@ -76,7 +76,8 @@ Everything is built and tested, but the full training run did not complete (the 
 - [x] Edit the generated SQL and run it again; a button to remove the cached model
 - [x] Node tests for the page's helpers (`web/lib.test.js`), run in CI
 - [ ] Accept `.duckdb` database files too (needs a DuckDB-Wasm release that reads files from the current Python DuckDB)
-- [ ] Release checks for the Space and dataset cards
+- [x] Release checks: `text2sql.release` compares the model, dataset and Space files on the Hub with the repository; a test keeps personal data and tokens out of tracked files
+- [x] v1.0 release with run 2 ([CHANGELOG.md](CHANGELOG.md))
 - [x] Design notes: decisions, alternatives and what did not work ([DESIGN.md](DESIGN.md))
 - [ ] Write-up of the final results, after the GRPO run
 
