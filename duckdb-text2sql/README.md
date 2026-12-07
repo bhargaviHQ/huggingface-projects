@@ -152,11 +152,17 @@ LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q
     uv run --with gradio==6.33.0 python space/app.py
 ```
 
-[`web/`](web/) is the same demo running entirely in the browser, hosted as a free static Space: the model runs with [wllama](https://github.com/ngxson/wllama) (llama.cpp compiled to WebAssembly) and the SQL with [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm). `src/text2sql/web_demo.py` writes `web/data/`: the four databases as Parquet files, which the page loads into DuckDB-Wasm with the same schema the model sees, and the exact training prompt split around the question. Tests check that the rebuilt tables equal the originals and that the prompt matches training. In Chrome on an M-series Mac the model loads in about 7 seconds once cached and answers in 2 to 4 seconds, with the same SQL as `llama-server`. To run it locally (multi-threading needs the cross-origin isolation headers that the Space sets):
+[`web/`](web/) is the same demo running entirely in the browser, hosted as a free static Space: the model runs with [wllama](https://github.com/ngxson/wllama) (llama.cpp compiled to WebAssembly) and the SQL with [DuckDB-Wasm](https://github.com/duckdb/duckdb-wasm). `src/text2sql/web_demo.py` writes `web/data/`: the four databases as Parquet files, which the page loads into DuckDB-Wasm with the same schema the model sees, and the exact training prompt split around the question. Visitors can also load their own CSV, Parquet or JSON files: each file becomes a table in a separate DuckDB instance, and the page builds the schema and the prompt the same way (the manifest carries the prompt split around both schema and question). The generated SQL can be edited and run again. Tests check that the rebuilt tables equal the originals and that the prompt matches training. In Chrome on an M-series Mac the model loads in about 7 seconds once cached and answers in 2 to 4 seconds, with the same SQL as `llama-server`. To run it locally (multi-threading needs the cross-origin isolation headers that the Space sets):
 
 ```bash
 uv run python -m text2sql.web_demo web/data
 uv run python scripts/serve_web.py   # then open http://localhost:8000
+```
+
+The page's pure helpers (SQL extraction, result formatting, table names and the prompt for uploaded files) are in `web/lib.js` and tested with Node (22 or newer), also in CI:
+
+```bash
+node --test 'web/*.test.js'
 ```
 
 ### Reward for reinforcement learning
