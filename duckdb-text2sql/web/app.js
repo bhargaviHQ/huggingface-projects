@@ -1,6 +1,6 @@
 // Browser demo: wllama runs the GGUF model, DuckDB-Wasm runs the SQL. Data and the exact training
 // prompt come from data/manifest.json, built by `python -m text2sql.web_demo web/data`.
-import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
+import { CacheManager, Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/+esm';
 import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from './lib.js';
 
@@ -191,6 +191,28 @@ async function loadModel() {
   }
 }
 $('load').onclick = loadModel;
+
+// Frees the model from memory and deletes the cached download (it lives in the browser's
+// storage for this site), so the next visit downloads it again.
+$('forget').onclick = async () => {
+  $('forget').disabled = true;
+  try {
+    if (wllama) await wllama.exit();
+    wllama = null;
+    await new CacheManager().clear();
+    try { localStorage.removeItem('model-loaded'); } catch {}
+    $('model-panel').hidden = false;
+    $('load').disabled = false;
+    $('model-status').textContent = 'Downloaded once, then cached by your browser.';
+    busy(false);
+    $('run-hint').textContent = 'Load the model first.';
+    $('forget-status').textContent = 'Removed.';
+  } catch (e) {
+    $('forget-status').textContent = 'Could not remove it: ' + e.message;
+  } finally {
+    $('forget').disabled = false;
+  }
+};
 try { if (localStorage.getItem('model-loaded')) loadModel(); } catch {}
 
 function setStatus(text, error = false) {
