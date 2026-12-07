@@ -11,9 +11,9 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 | 0 | Evaluation harness and baseline | Done |
 | 1a | Spider converted to DuckDB, verified by execution | Done |
 | 1b | DuckDB-specific synthetic examples | Done |
-| 2 | LoRA fine-tuning (SFT) | In progress |
-| 3 | Reinforcement learning with execution rewards | In progress |
-| 4 | Hugging Face Space demo and release | In progress (CI done) |
+| 2 | LoRA fine-tuning (SFT) | Done (run 2 is the v1.0 model) |
+| 3 | Reinforcement learning with execution rewards | Paused: built and smoke-tested, full run not done |
+| 4 | Hugging Face Space demo and release | Done (v1.0) |
 
 ### Phase 0: evaluation harness and baseline (done)
 
@@ -32,7 +32,7 @@ Goal: a small text-to-SQL model for DuckDB that runs locally and is measured by 
 - v1: 342 train and 193 validation examples. v2 (after the first fine-tuning run) adds per-group ranking with explicit tie-breaks and "most X per group" questions: 408 train and 220 validation. The validation database (`repos`) is never used for training.
 - Published as [bhargavis/duckdb-text2sql-synth](https://huggingface.co/datasets/bhargavis/duckdb-text2sql-synth).
 
-### Phase 2: LoRA fine-tuning (in progress)
+### Phase 2: LoRA fine-tuning (done)
 
 Done:
 - Training script `src/text2sql/sft.py`: LoRA (r=16) on Qwen3.5-0.8B, loss on answer tokens only, the synthetic set repeated 4 times in a mix of about 7,700 examples.
@@ -50,17 +50,22 @@ Next:
 - [x] Merge the adapter and convert to GGUF (`scripts/export_gguf.sh`), then score it on the same CPU setup as the phase 0 baseline: `Q8_0` 60.0% (same as on GPU, above the off-the-shelf 2B at 50.0%); `Q4_K_M` 46.0%, so 4-bit costs the fine-tuned model 7 of 50 questions while the base model loses none
 - [ ] Decide whether to make the adapter public
 
-### Phase 3: reinforcement learning with execution rewards (in progress)
+### Phase 3: reinforcement learning with execution rewards (paused)
+
+Everything is built and tested, but the full training run did not complete (the Kaggle session stayed queued for a GPU), so v1.0 ships run 2 and this phase continues after the release.
+
 
 - [x] Reward function built on the existing comparison code: 1.0 correct result, 0.1 runs but wrong, 0 otherwise (`reward.py`)
 - [x] Sandbox for model-written SQL: one SELECT only, no file or network access, timeout, row cap
 - [x] Offline check: re-scoring run 1's 1,086 predictions gives the same status as its evaluation for every one
 - [x] GRPO script (`grpo.py`, TRL's GRPOTrainer) that continues training the run 2 adapter, with model tests on a tiny Qwen3.5 and a Kaggle notebook (`notebooks/kaggle_grpo.ipynb`)
-- [ ] Scan on Kaggle: sample 8 answers from run 2 for 1,000 training questions; GRPO only learns from questions with mixed results. Also times sampling, to size the training run
-- [ ] GRPO run on the mixed questions; the main target is wrong column names on unseen schemas
+- [x] Scan on Kaggle: sample 8 answers from run 2 for 1,000 training questions; GRPO only learns from questions with mixed results. 553 mixed, 393 always right, 54 never right; 2.6 s per question
+- [x] Smoke test of the training job: steps with overflowing fp16 gradients are skipped while the scaler settles, then every LoRA tensor changes
+- [ ] GRPO run on the mixed questions; the main target is wrong column names on unseen schemas. Not completed: the Kaggle session stayed queued
+- [ ] Try picking among several samples at inference time by running them (the scan shows at least one of 8 is right for 946 of 1,000 questions, all 8 for only 393)
 - [ ] Compare against run 2 on the same evaluation sets, in the same session
 
-### Phase 4: demo and release (in progress)
+### Phase 4: demo and release (done)
 
 - [x] GitHub Actions: test suite and model tests on every pull request
 - [x] Space app (`space/`, `demo.py`): pick one of the four evaluation databases, ask a question, see the SQL and its result; run 2 as `Q8_0` GGUF on CPU with llama.cpp, SQL in the reward's sandbox
@@ -71,7 +76,8 @@ Next:
 - [x] Edit the generated SQL and run it again; a button to remove the cached model
 - [x] Node tests for the page's helpers (`web/lib.test.js`), run in CI
 - [ ] Accept `.duckdb` database files too (needs a DuckDB-Wasm release that reads files from the current Python DuckDB)
-- [ ] Release checks for the Space and dataset cards
+- [x] Release checks: `text2sql.release` compares the model, dataset and Space files on the Hub with the repository; a test keeps personal data and tokens out of tracked files
+- [x] v1.0 release with run 2 ([CHANGELOG.md](CHANGELOG.md))
 - [x] Design notes: decisions, alternatives and what did not work ([DESIGN.md](DESIGN.md))
 - [ ] Write-up of the final results, after the GRPO run
 

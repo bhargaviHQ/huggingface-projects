@@ -161,7 +161,11 @@ Training uses only the 553 mixed questions. The scan also measured sampling spee
 
 The first smoke test logged `grad_norm: nan` on every step. With fp16, the gradient scaler starts at a high scale, and steps whose gradients overflow are skipped while it halves the scale. Two steps could not show whether training would ever update the weights, so the script now reports how many steps had finite gradients and how many LoRA tensors changed. The 6-step smoke test then showed the expected pattern: 5 skipped steps while the scale settled, then normal updates, with every LoRA tensor changed.
 
-Results of the GRPO run will be added here.
+### Status: built and tested, full run not finished
+
+Everything GRPO needs is built and tested: the reward, the sandbox, the scan, the training script with its model tests, and a smoke test on Kaggle that updated every LoRA tensor. The full training run did not complete: the Kaggle session stayed queued waiting for a GPU. Rather than hold the release for it, v1.0 ships run 2, and GRPO is left as the next experiment, ready to run from `notebooks/kaggle_grpo.ipynb`.
+
+The scan already says something useful. Among the 1,000 training questions, run 2 got at least one of 8 samples right for 946, but all 8 right for only 393. The model can often write the right query and does not reliably pick it, which is the gap GRPO is meant to close. Picking among several samples at inference time, for example by running them and preferring a result most samples agree on, is a cheaper way to use the same gap. These are training questions the model has seen, so the numbers are optimistic about unseen data.
 
 ## 7. Running on CPU: GGUF and quantization
 
