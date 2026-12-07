@@ -1,18 +1,21 @@
 // Browser demo: wllama runs the GGUF model, DuckDB-Wasm runs the SQL. Data and the exact training
 // prompt come from data/manifest.json, built by `python -m text2sql.web_demo web/data`.
-import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
+import { CacheManager, Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/+esm';
+import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from './lib.js';
 
 const WLLAMA_WASM = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm';
 const TIMEOUT_MS = 10000;
+const N_CTX = 4096; // model context in tokens: prompt plus generated SQL
 const $ = (id) => document.getElementById(id);
 
 const manifest = await (await fetch('data/manifest.json')).json();
 // ?model=<url> loads another GGUF (used for local testing)
 const modelUrl = new URL(new URLSearchParams(location.search).get('model') || manifest.model_url, location.href).href;
 
-// ---- DuckDB: one in-memory database per example database, rebuilt from schema + Parquet
-async function startDuckDB() {
+// ---- DuckDB. Each database runs in its own DuckDB instance: `load` fills it, then file access is
+// turned off and the configuration locked, so generated SQL cannot read or change anything else.
+async function openDatabase(load) {
   const bundle = await duckdb.selectBundle(duckdb.getJsDelivrBundles());
   const workerUrl = URL.createObjectURL(new Blob([`importScripts("${bundle.mainWorker}");`], { type: 'text/javascript' }));
   const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), new Worker(workerUrl));
@@ -20,20 +23,58 @@ async function startDuckDB() {
   URL.revokeObjectURL(workerUrl);
   await db.open({ query: { castBigIntToDouble: true, castDecimalToDouble: true } });
   const conn = await db.connect();
-  for (const [name, d] of Object.entries(manifest.databases)) {
-    await conn.query(`ATTACH ':memory:' AS ${name}`);
-    await conn.query(`USE ${name}`);
-    await conn.query(d.schema);
-    for (const t of d.tables) {
-      const file = `${name}_${t.name}.parquet`;
-      await db.registerFileURL(file, new URL(`data/${t.file}`, location.href).href, duckdb.DuckDBDataProtocol.HTTP, false);
-      await conn.query(`INSERT INTO ${t.name} SELECT * FROM read_parquet('${file}')`);
-    }
+  try {
+    await load(db, conn);
+  } catch (e) {
+    await db.terminate();
+    throw e;
   }
   await conn.query('SELECT json_serialize_sql(\'SELECT 1\')'); // loads the json extension before locking
   await conn.query('SET enable_external_access = false');
   await conn.query('SET lock_configuration = true');
-  return conn;
+  return { db, conn };
+}
+
+// The example databases, rebuilt from schema + Parquet, one attached in-memory database each
+function openExamples() {
+  return openDatabase(async (db, conn) => {
+    for (const [name, d] of Object.entries(manifest.databases)) {
+      await conn.query(`ATTACH ':memory:' AS ${name}`);
+      await conn.query(`USE ${name}`);
+      await conn.query(d.schema);
+      for (const t of d.tables) {
+        const file = `${name}_${t.name}.parquet`;
+        await db.registerFileURL(file, new URL(`data/${t.file}`, location.href).href, duckdb.DuckDBDataProtocol.HTTP, false);
+        await conn.query(`INSERT INTO ${t.name} SELECT * FROM read_parquet('${file}')`);
+      }
+    }
+  });
+}
+
+// The visitor's own files, one table per file, in a fresh instance each time files are chosen.
+// The browser reads the files through DuckDB's virtual file system; nothing leaves the page.
+async function openFiles(files) {
+  const tables = [];
+  let schema = '';
+  const opened = await openDatabase(async (db, conn) => {
+    for (const [i, f] of [...files].entries()) {
+      const reader = readerFor(f.name);
+      if (!reader) throw new Error(`${f.name} is not a CSV, Parquet or JSON file`);
+      const name = tableName(f.name, tables.map((t) => t.name));
+      const vfile = `upload_${i}.${f.name.split('.').pop().toLowerCase()}`;
+      await db.registerFileHandle(vfile, f, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
+      try {
+        await conn.query(`CREATE TABLE ${name} AS SELECT * FROM ${reader}('${vfile}')`);
+      } catch (e) {
+        throw new Error(`could not read ${f.name}: ${String(e.message || e).split('\n')[0]}`);
+      }
+      const rows = (await conn.query(`SELECT count(*)::INTEGER AS n FROM ${name}`)).getChildAt(0).get(0);
+      tables.push({ name, file: f.name, rows });
+    }
+    const sqls = (await conn.query('SELECT sql FROM duckdb_tables() ORDER BY table_name')).getChildAt(0).toArray();
+    schema = schemaDdl(sqls);
+  });
+  return { ...opened, tables, schema };
 }
 
 async function isSingleSelect(conn, sql) {
@@ -47,7 +88,7 @@ async function isSingleSelect(conn, sql) {
 }
 
 async function runSql(conn, dbName, sql) {
-  await conn.query(`USE ${dbName}`);
+  if (dbName) await conn.query(`USE ${dbName}`);
   if (!(await isSingleSelect(conn, sql))) throw new Error('Not run: the demo only runs a single SELECT query.');
   const timer = setTimeout(() => conn.cancelSent(), TIMEOUT_MS);
   try {
@@ -68,43 +109,28 @@ async function runSql(conn, dbName, sql) {
   }
 }
 
-function cell(v, type) {
-  if (v === null || v === undefined) return 'NULL';
-  const t = String(type);
-  if (/^(Date|Timestamp)/.test(t)) {
-    // epoch milliseconds (a bigint in the column's own unit for some Arrow versions)
-    const per = { SECOND: 1e-3, MILLISECOND: 1, MICROSECOND: 1e3, NANOSECOND: 1e6 }[t.match(/<(\w+)/)?.[1]] || 1;
-    const ms = v instanceof Date ? v.getTime() : typeof v === 'bigint' ? Number(v) / per : v;
-    const iso = new Date(ms).toISOString().replace(/\.000Z$|Z$/, '');
-    return t.startsWith('Date') ? iso.slice(0, 10) : iso.replace('T', ' ');
-  }
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(4)));
-  if (typeof v === 'bigint') return v.toString();
-  if (typeof v === 'object') {
-    const j = typeof v.toJSON === 'function' ? v.toJSON() : v;
-    return JSON.stringify(j, (_, x) => (typeof x === 'bigint' ? x.toString() : x));
-  }
-  return String(v);
-}
-
-// Same rules as text2sql.prompt.extract_sql
-function extractSql(text) {
-  const fence = text.match(/```(?:sql|duckdb)?\s*\n?([\s\S]*?)```/i);
-  let sql = fence ? fence[1] : text;
-  if (!fence) {
-    const start = text.search(/\b(WITH|SELECT|FROM)\b/i);
-    if (start >= 0) sql = text.slice(start);
-  }
-  return sql.trim().replace(/;+$/, '').trim();
-}
-
 // ---- UI
+const OWN = 'own-files';  // value of the database option for the visitor's own files
+let own = null;           // { db, conn, tables, schema } once files are loaded
 const dbSelect = $('db');
 for (const name of Object.keys(manifest.databases)) dbSelect.add(new Option(name, name));
+
+function showSchema(schema) {
+  $('schema').textContent = schema.replaceAll(';;', ';').replaceAll(', ', ',\n    ').replaceAll('(', '(\n    ');
+}
+
 function showDb() {
-  const d = manifest.databases[dbSelect.value];
-  $('schema').textContent = d.schema.replaceAll(';;', ';').replaceAll(', ', ',\n    ').replaceAll('(', '(\n    ');
   const box = $('examples');
+  if (dbSelect.value === OWN) {
+    showSchema(own.schema);
+    $('examples-label').textContent = 'The model never saw your data in training, so expect more mistakes than on the examples. '
+      + 'Questions work best when they use the table and column names.';
+    box.replaceChildren();
+    return;
+  }
+  const d = manifest.databases[dbSelect.value];
+  showSchema(d.schema);
+  $('examples-label').textContent = 'Examples (questions it answers correctly):';
   box.replaceChildren(...d.examples.map((q) => {
     const b = document.createElement('button');
     b.className = 'link';
@@ -116,8 +142,28 @@ function showDb() {
 dbSelect.onchange = showDb;
 showDb();
 
-const conn = startDuckDB();
-conn.catch((e) => { $('model-status').textContent = 'DuckDB failed to start: ' + e.message; });
+$('files').onchange = async () => {
+  const files = $('files').files;
+  if (!files.length) return;
+  $('files').disabled = true;
+  $('files-status').textContent = 'Reading...';
+  try {
+    const next = await openFiles(files);
+    if (own) await own.db.terminate();
+    own = next;
+    if (!dbSelect.querySelector(`option[value="${OWN}"]`)) dbSelect.add(new Option('your files', OWN));
+    dbSelect.value = OWN;
+    showDb();
+    $('files-status').textContent = 'Loaded ' + own.tables.map((t) => `${t.name} (${t.rows} rows)`).join(', ') + '.';
+  } catch (e) {
+    $('files-status').textContent = 'Could not load: ' + String(e.message || e).split('\n')[0];
+  } finally {
+    $('files').disabled = false;
+  }
+};
+
+const examples = openExamples();
+examples.catch((e) => { $('model-status').textContent = 'DuckDB failed to start: ' + e.message; });
 
 let wllama = null;
 async function loadModel() {
@@ -127,7 +173,7 @@ async function loadModel() {
   try {
     const w = new Wllama({ default: WLLAMA_WASM }, { suppressNativeLog: true });
     await w.loadModelFromUrl(modelUrl, {
-      n_ctx: 4096,
+      n_ctx: N_CTX,
       progressCallback: ({ loaded, total }) => {
         $('progress').value = total ? loaded / total : 0;
         $('model-status').textContent = `Downloading: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB`;
@@ -145,6 +191,28 @@ async function loadModel() {
   }
 }
 $('load').onclick = loadModel;
+
+// Frees the model from memory and deletes the cached download (it lives in the browser's
+// storage for this site), so the next visit downloads it again.
+$('forget').onclick = async () => {
+  $('forget').disabled = true;
+  try {
+    if (wllama) await wllama.exit();
+    wllama = null;
+    await new CacheManager().clear();
+    try { localStorage.removeItem('model-loaded'); } catch {}
+    $('model-panel').hidden = false;
+    $('load').disabled = false;
+    $('model-status').textContent = 'Downloaded once, then cached by your browser.';
+    busy(false);
+    $('run-hint').textContent = 'Load the model first.';
+    $('forget-status').textContent = 'Removed.';
+  } catch (e) {
+    $('forget-status').textContent = 'Could not remove it: ' + e.message;
+  } finally {
+    $('forget').disabled = false;
+  }
+};
 try { if (localStorage.getItem('model-loaded')) loadModel(); } catch {}
 
 function setStatus(text, error = false) {
@@ -169,35 +237,74 @@ function showTable(fields, rows) {
   $('table-wrap').hidden = false;
 }
 
+// The selected database: its connection, the name to USE, and the prompt for a question
+async function target(question) {
+  if (dbSelect.value === OWN) return { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) };
+  const d = manifest.databases[dbSelect.value];
+  return { conn: (await examples).conn, name: dbSelect.value, prompt: d.prompt_head + question + d.prompt_tail };
+}
+
+function busy(on) {
+  $('run').disabled = on || !wllama;
+  $('rerun').disabled = on;
+}
+
+async function execute(t, sql, start) {
+  setStatus('Running...');
+  $('table-wrap').hidden = true;
+  const { fields, rows } = await runSql(t.conn, t.name, sql);
+  const more = rows.length > manifest.max_rows;
+  showTable(fields, rows.slice(0, manifest.max_rows));
+  const n = Math.min(rows.length, manifest.max_rows);
+  setStatus(`${n}${more ? '+' : ''} row${n === 1 ? '' : 's'}${more ? ` (showing the first ${manifest.max_rows})` : ''}`
+            + ` | ${((performance.now() - start) / 1000).toFixed(1)} s`);
+}
+
 async function run() {
   const question = $('question').value.trim();
   if (!question || !wllama) return;
-  const d = manifest.databases[dbSelect.value];
-  $('run').disabled = true;
+  const t = await target(question);
+  busy(true);
   $('result-panel').hidden = false;
   $('table-wrap').hidden = true;
-  $('sql').textContent = '';
+  $('sql').value = '';
   setStatus('Generating...');
   const start = performance.now();
   try {
+    // A wide schema from the visitor's files can be longer than the model's context
+    const tokens = (await wllama.tokenize(t.prompt)).length;
+    if (tokens + manifest.max_new_tokens > N_CTX) {
+      throw new Error(`the schema is too long for the model (the prompt is ${tokens} tokens, the limit is `
+                      + `${N_CTX - manifest.max_new_tokens}). Try fewer files or files with fewer columns.`);
+    }
     const out = await wllama.createCompletion({
-      prompt: d.prompt_head + question + d.prompt_tail,
+      prompt: t.prompt,
       max_tokens: manifest.max_new_tokens, temperature: 0, stop: manifest.stop,
     });
     const sql = extractSql(out.choices[0].text);
-    $('sql').textContent = sql;
-    setStatus('Running...');
-    const { fields, rows } = await runSql(await conn, dbSelect.value, sql);
-    const more = rows.length > manifest.max_rows;
-    showTable(fields, rows.slice(0, manifest.max_rows));
-    const n = Math.min(rows.length, manifest.max_rows);
-    setStatus(`${n}${more ? '+' : ''} row${n === 1 ? '' : 's'}${more ? ` (showing the first ${manifest.max_rows})` : ''}`
-              + ` | ${((performance.now() - start) / 1000).toFixed(1)} s`);
+    $('sql').value = sql;
+    await execute(t, sql, start);
   } catch (e) {
     setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
   } finally {
-    $('run').disabled = false;
+    busy(false);
+  }
+}
+
+// Run the SQL box as edited by the visitor, with the same single-SELECT and row limits
+async function rerun() {
+  const sql = extractSql($('sql').value);
+  if (!sql) return;
+  busy(true);
+  try {
+    await execute(await target(''), sql, performance.now());
+  } catch (e) {
+    setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
+  } finally {
+    busy(false);
   }
 }
 $('run').onclick = run;
+$('rerun').onclick = rerun;
+$('sql').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) rerun(); });
 $('question').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) run(); });

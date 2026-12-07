@@ -24,6 +24,9 @@ Ask a question about one of four example databases (ecommerce, flights, hr, web)
 
 - Model: Qwen3.5-0.8B with a LoRA adapter trained on execution-verified examples, merged and quantized to Q8_0 ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf)). The first visit downloads it (812 MB); the browser caches it after that.
 - On the 50 hand-written evaluation questions behind these databases it gets 60% right (the base model gets 30%). The examples in the app are questions it answers correctly; plenty of others it does not.
-- Only a single SELECT statement is run, with a 10 second limit and at most 100 rows shown.
+- You can also load your own CSV, Parquet or JSON files (one table per file) and ask about them. DuckDB reads them inside the page; they are never uploaded. The model was not trained on your data, so expect more mistakes than on the examples.
+- The generated SQL can be edited and run again.
+- Only a single SELECT statement is run, with a 10 second limit and at most 100 rows shown. Queries cannot read files.
+- The model stays in your browser's storage after the first visit; the button at the bottom of the page removes it.
 
 Code, data and results: [duckdb-text2sql](https://github.com/bhargaviHQ/huggingface-projects/tree/main/duckdb-text2sql). This Space is the `web/` folder there; `data/` is built by `python -m text2sql.web_demo web/data`.
