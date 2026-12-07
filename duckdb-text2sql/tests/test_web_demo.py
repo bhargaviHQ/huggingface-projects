@@ -45,3 +45,16 @@ def test_prompt_is_the_training_prompt(built, tok):
     for db in manifest["databases"].values():
         q = db["examples"][0]
         assert db["prompt_head"] + q + db["prompt_tail"] == sft.prompt_text(tok, db["schema"], q)
+
+
+def test_prompt_template_is_the_training_prompt(built, tok):
+    from text2sql import sft
+
+    _, manifest = built
+    p = manifest["prompt"]
+    schema = "CREATE TABLE sales(region VARCHAR, amount DOUBLE);"
+    q = "Total amount per region?"
+    assert p["before_schema"] + schema + p["before_question"] + q + p["after_question"] == sft.prompt_text(tok, schema, q)
+    for db in manifest["databases"].values():
+        assert p["before_schema"] + db["schema"] + p["before_question"] == db["prompt_head"]
+        assert p["after_question"] == db["prompt_tail"]
