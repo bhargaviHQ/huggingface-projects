@@ -4,7 +4,8 @@ ML projects built with the Hugging Face ecosystem (Transformers, TRL, PEFT, Data
 
 | Project | Description | Status |
 |---|---|---|
-| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a Space demo. | In progress (phase 3: fine-tuned model doubles accuracy on unseen databases, 33% to 67%; RL with execution rewards next). [Roadmap](duckdb-text2sql/ROADMAP.md) |
+| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a browser demo. | v1.0 released: a 0.8B model that doubles accuracy on unseen databases (33% to 67%) and [runs in the browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql). [Changelog](duckdb-text2sql/CHANGELOG.md) |
+| [schema-retrieval](schema-retrieval/) | Find the tables and columns a question needs before writing SQL, so small text-to-SQL models work on wide schemas. | In progress: evaluation set |
 
 ## Conventions
 
