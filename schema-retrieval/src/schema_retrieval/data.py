@@ -5,7 +5,8 @@
 downloads the dataset's Parquet files (a pinned revision, about 600 KB) into data/, labels every
 example with text2sql-style gold tables and columns (schema_retrieval.gold), and writes
 data/eval/spider_<split>.jsonl plus a report of the set's shape. Spider's validation databases do
-not appear in its training split, so validation is the held-out evaluation set.
+not appear in its training split, so validation is the held-out evaluation set. It also writes the
+validation questions on wide schemas (schema_retrieval.wide) as data/eval/wide<N>_validation.jsonl.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ DATA_DIR = ROOT / "data"
 DATASET = "bhargavis/spider-duckdb"
 REVISION = "v2"  # tag on the Hub; pinned so the evaluation set does not change under us
 SPLITS = ("train", "validation")
+WIDE_SIZES = (5, 10)  # databases merged into one wide schema
 
 
 @dataclass
@@ -101,11 +103,17 @@ def read_jsonl(path: Path) -> list[Example]:
 
 
 def main(data_dir: Path = DATA_DIR) -> dict:
+    from .wide import widen
+
     reports = {}
     for split in SPLITS:
         examples, dropped = load_split(split, data_dir)
         write_jsonl(examples, data_dir / "eval" / f"spider_{split}.jsonl")
         reports[split] = report(examples, dropped)
+    for size in WIDE_SIZES:
+        wide = widen(examples, size)  # validation, the last split
+        write_jsonl(wide, data_dir / "eval" / f"wide{size}_validation.jsonl")
+        reports[f"wide{size}_validation"] = report(wide, Counter())
     (data_dir / "eval" / "report.json").write_text(json.dumps(reports, indent=2))
     return reports
 
