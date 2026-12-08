@@ -40,7 +40,7 @@ Spider's databases are small, so the set also has **wide** versions of the valid
 | `wide5_validation` | 895 | 4 | 20 / 27 | same questions |
 | `wide10_validation` | 895 | 2 | 40 / 45 | same questions |
 
-The validation databases never appear in the training split. 281 questions (such as `SELECT count(*) FROM singer`) use a table but no columns; they count for table metrics only.
+The set is also packaged for the Hugging Face Hub as configs `spider`, `wide5` and `wide10` (`python -m schema_retrieval.hub`, card in `dataset_cards/`). The validation databases never appear in the training split. 281 questions (such as `SELECT count(*) FROM singer`) use a table but no columns; they count for table metrics only.
 
 ## Metrics
 

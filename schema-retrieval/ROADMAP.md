@@ -9,6 +9,9 @@ Goal: a retriever that picks the tables and columns a question needs from a wide
 - [x] Evaluation set from the pinned `v2` tag of Spider-DuckDB, with a report of its shape (`data.py`)
 - [x] Wide schemas: 5 or 10 validation databases merged, labels unchanged (`wide.py`)
 - [x] recall@k, complete@k and tables needed (`metrics.py`); evaluation CLI with gold, random and schema-order retrievers (`evaluate.py`)
+- [x] Source pinned by commit and file hash; rebuilding gives byte-identical files
+- [x] Results by number of gold tables; README tables generated from results files (`report.py`)
+- [x] Dataset card and Hub packaging (`hub.py`); upload as `bhargavis/schema-retrieval-eval`
 
 ## Step 2: baselines (next)
 
