@@ -25,7 +25,7 @@ The plan and progress are in [ROADMAP.md](ROADMAP.md).
 
 ## Evaluation set
 
-`python -m schema_retrieval.data` downloads [Spider-DuckDB](https://huggingface.co/datasets/bhargavis/spider-duckdb) at the pinned tag `v2` and labels every question with the tables and columns its reference SQL reads:
+`python -m schema_retrieval.data` downloads [Spider-DuckDB](https://huggingface.co/datasets/bhargavis/spider-duckdb) at the commit tagged `v2` (pinned by commit and file hash, so the set cannot change silently) and labels every question with the tables and columns its reference SQL reads:
 
 - **Columns** are resolved with sqlglot's optimizer: `qualify` attaches each column to its table using the schema, and aliases, CTEs and subqueries are followed back to real tables, so `WITH x AS (SELECT a FROM t) SELECT a FROM x` uses `t.a`.
 - **Tables** are also read independently from DuckDB's own parser (`json_serialize_sql`). A question is kept only if both agree. On all 7,090 questions they do, and none had to be dropped.

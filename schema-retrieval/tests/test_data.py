@@ -1,3 +1,7 @@
+import hashlib
+
+import pytest
+
 from schema_retrieval import data
 
 
@@ -30,16 +34,35 @@ def test_jsonl_round_trip(concert_ddl, tmp_path):
     assert data.read_jsonl(tmp_path / "x.jsonl") == examples
 
 
-def test_download_is_cached(tmp_path, monkeypatch):
+def fake_download(monkeypatch, content):
     calls = []
 
     def fake(url, path):
         calls.append(url)
-        path.write_bytes(b"parquet")
+        path.write_bytes(content)
 
     monkeypatch.setattr(data.urllib.request, "urlretrieve", fake)
+    return calls
+
+
+def test_download_is_pinned_checked_and_cached(tmp_path, monkeypatch):
+    monkeypatch.setitem(data.SHA256, "validation", hashlib.sha256(b"parquet").hexdigest())
+    calls = fake_download(monkeypatch, b"parquet")
     p = data.download("validation", data_dir=tmp_path)
-    assert p == tmp_path / "spider_duckdb" / "v2" / "validation.parquet" and p.read_bytes() == b"parquet"
-    assert calls == ["https://huggingface.co/datasets/bhargavis/spider-duckdb/resolve/v2/data/validation.parquet"]
+    assert p.read_bytes() == b"parquet" and p.parent.name == data.REVISION[:8]
+    assert calls == [f"https://huggingface.co/datasets/bhargavis/spider-duckdb/resolve/{data.REVISION}"
+                     "/data/validation.parquet"]
     data.download("validation", data_dir=tmp_path)
     assert len(calls) == 1
+
+
+def test_download_rejects_a_changed_file(tmp_path, monkeypatch):
+    fake_download(monkeypatch, b"something else")
+    with pytest.raises(ValueError, match="SHA-256"):
+        data.download("validation", data_dir=tmp_path)
+    assert not list((tmp_path / "spider_duckdb").rglob("*.parquet"))
+
+
+def test_revision_is_a_commit_not_a_tag():
+    assert len(data.REVISION) == 40 and set(data.REVISION) <= set("0123456789abcdef")
+    assert set(data.SHA256) == set(data.SPLITS)

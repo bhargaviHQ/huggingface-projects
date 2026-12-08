@@ -2,15 +2,20 @@
 
     uv run python -m schema_retrieval.data
 
-downloads the dataset's Parquet files (a pinned revision, about 600 KB) into data/, labels every
+downloads the dataset's Parquet files (about 600 KB) into data/, labels every
 example with text2sql-style gold tables and columns (schema_retrieval.gold), and writes
 data/eval/spider_<split>.jsonl plus a report of the set's shape. Spider's validation databases do
 not appear in its training split, so validation is the held-out evaluation set. It also writes the
 validation questions on wide schemas (schema_retrieval.wide) as data/eval/wide<N>_validation.jsonl.
+
+The download is pinned to a commit of the dataset repository, not the `v2` tag (a tag can be moved),
+and each file is checked against its SHA-256, so the evaluation set cannot change without a code
+change here. Building it twice gives byte-identical files.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import statistics
 import sys
@@ -27,7 +32,11 @@ from .schema import Schema
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data"
 DATASET = "bhargavis/spider-duckdb"
-REVISION = "v2"  # tag on the Hub; pinned so the evaluation set does not change under us
+REVISION = "a62953bfb5ecac5fb2fc5e1d5a9d58271fb6cf55"  # the commit tagged v2
+SHA256 = {
+    "train": "933a94872000821f7dd04b801fd80d04bca0151ce8e33d5904d971117d994396",
+    "validation": "8f4572d4c10fae1b210ae23cc89e20df8d212a83e29b2296225bd163490b417a",
+}
 SPLITS = ("train", "validation")
 WIDE_SIZES = (5, 10)  # databases merged into one wide schema
 
@@ -43,13 +52,21 @@ class Example:
     columns: list[str]  # gold 'table.column', lower case, sorted
 
 
-def download(split: str, revision: str = REVISION, data_dir: Path = DATA_DIR) -> Path:
-    path = data_dir / "spider_duckdb" / revision / f"{split}.parquet"
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def download(split: str, data_dir: Path = DATA_DIR) -> Path:
+    """The split's Parquet file at the pinned commit, downloaded once and checked by hash."""
+    path = data_dir / "spider_duckdb" / REVISION[:8] / f"{split}.parquet"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        url = f"https://huggingface.co/datasets/{DATASET}/resolve/{revision}/data/{split}.parquet"
+        url = f"https://huggingface.co/datasets/{DATASET}/resolve/{REVISION}/data/{split}.parquet"
         tmp = path.with_suffix(".part")
         urllib.request.urlretrieve(url, tmp)
+        if sha256(tmp) != SHA256[split]:
+            tmp.unlink()
+            raise ValueError(f"{url} does not have the expected SHA-256")
         tmp.rename(path)
     return path
 
@@ -114,6 +131,7 @@ def main(data_dir: Path = DATA_DIR) -> dict:
         wide = widen(examples, size)  # validation, the last split
         write_jsonl(wide, data_dir / "eval" / f"wide{size}_validation.jsonl")
         reports[f"wide{size}_validation"] = report(wide, Counter())
+    reports["source"] = {"dataset": DATASET, "revision": REVISION, "sha256": SHA256}
     (data_dir / "eval" / "report.json").write_text(json.dumps(reports, indent=2))
     return reports
 
