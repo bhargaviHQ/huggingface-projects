@@ -16,7 +16,8 @@ from __future__ import annotations
 import statistics
 from collections.abc import Sequence
 
-KS = (1, 3, 5, 10)
+KS = (1, 3, 5, 10)  # cutoffs for tables
+COLUMN_KS = (5, 10, 20)  # questions use more columns than tables
 
 
 def _ranks(ranking: Sequence[str], gold: Sequence[str], universe: int) -> list[int]:
