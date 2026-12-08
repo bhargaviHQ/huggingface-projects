@@ -1,0 +1,22 @@
+name: repository checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    name: No personal data or tokens
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the patterns
+        run: python3 scripts/check_privacy.py --test
+      - name: Check the repository
+        run: python3 scripts/check_privacy.py

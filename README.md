@@ -4,10 +4,12 @@ ML projects built with the Hugging Face ecosystem (Transformers, TRL, PEFT, Data
 
 | Project | Description | Status |
 |---|---|---|
-| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a Space demo. | In progress (phase 3: fine-tuned model doubles accuracy on unseen databases, 33% to 67%; RL with execution rewards next). [Roadmap](duckdb-text2sql/ROADMAP.md) |
+| [duckdb-text2sql](duckdb-text2sql/) | Small text-to-SQL model for DuckDB, trained on execution-verified data. Covers the dataset pipeline, fine-tuning, RL with execution rewards and a browser demo. | v1.0 released: a 0.8B model that doubles accuracy on unseen databases (33% to 67%) and [runs in the browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql). [Changelog](duckdb-text2sql/CHANGELOG.md) |
+| [schema-retrieval](schema-retrieval/) | Find the tables and columns a question needs before writing SQL, so small text-to-SQL models work on wide schemas. | In progress: evaluation set |
 
 ## Conventions
 
 - One folder per project. Each is a self-contained [uv](https://docs.astral.sh/uv/) project (`cd <project> && uv sync`).
 - Every project gets an evaluation harness before any training.
 - Datasets, models and demos are published at [huggingface.co/bhargavis](https://huggingface.co/bhargavis).
+- No personal data or secrets in the repository: `scripts/check_privacy.py` fails CI if a tracked file contains an email address, a home-directory path or an access token.

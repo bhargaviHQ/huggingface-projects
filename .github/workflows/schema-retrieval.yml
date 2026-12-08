@@ -1,0 +1,39 @@
+name: schema-retrieval tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "schema-retrieval/**"
+      - ".github/workflows/schema-retrieval.yml"
+  pull_request:
+    paths:
+      - "schema-retrieval/**"
+      - ".github/workflows/schema-retrieval.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: schema-retrieval
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: schema-retrieval/uv.lock
+      - name: Run tests
+        run: uv run --locked pytest -q
