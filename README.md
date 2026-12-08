@@ -12,3 +12,4 @@ ML projects built with the Hugging Face ecosystem (Transformers, TRL, PEFT, Data
 - One folder per project. Each is a self-contained [uv](https://docs.astral.sh/uv/) project (`cd <project> && uv sync`).
 - Every project gets an evaluation harness before any training.
 - Datasets, models and demos are published at [huggingface.co/bhargavis](https://huggingface.co/bhargavis).
+- No personal data or secrets in the repository: `scripts/check_privacy.py` fails CI if a tracked file contains an email address, a home-directory path or an access token.

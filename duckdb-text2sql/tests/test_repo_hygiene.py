@@ -1,5 +1,8 @@
 """Nothing personal or secret in the files git tracks: no email addresses, no paths into someone's
-home directory, no access tokens. Runs in CI, so a slip fails the build before it is merged."""
+home directory, no access tokens. Runs in CI, so a slip fails the build before it is merged.
+
+The fake addresses and paths below are test inputs (privacy-check: examples), so the repository-wide
+check in scripts/check_privacy.py skips this file."""
 
 import re
 import subprocess
