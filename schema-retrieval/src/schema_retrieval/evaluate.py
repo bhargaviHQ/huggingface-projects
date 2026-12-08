@@ -12,6 +12,9 @@ Reference retrievers, to check the harness and bound the results:
   prompt at k tables would do.
 
 Columns are ranked by the retriever too; by default a table's columns follow it in schema order.
+
+Table metrics are also broken down by how many tables a question needs (1, 2, 3+): most questions
+need one table, so the overall number can hide a retriever that fails on joins.
 """
 
 from __future__ import annotations
@@ -81,6 +84,10 @@ class SchemaOrderRetriever:
         return schema.table_names()
 
 
+def gold_bucket(n_tables: int) -> str:
+    return str(n_tables) if n_tables < 3 else "3+"
+
+
 def evaluate(retriever: Retriever, examples: list[Example], ks=KS, column_ks=COLUMN_KS) -> tuple[dict, list[dict]]:
     schemas: dict[str, Schema] = {}
     rows, table_scores, column_scores = [], [], []
@@ -96,8 +103,12 @@ def evaluate(retriever: Retriever, examples: list[Example], ks=KS, column_ks=COL
             column_scores.append(c)
             row |= {"columns": columns[: max(column_ks)], "column_scores": c}
         rows.append(row)
+    buckets: dict[str, list[dict]] = {}
+    for e, t in zip(examples, table_scores):
+        buckets.setdefault(gold_bucket(len(e.tables)), []).append(t)
     summary = {"retriever": retriever.name, "questions": len(examples),
-               "tables": aggregate(table_scores), "columns": aggregate(column_scores)}
+               "tables": aggregate(table_scores), "columns": aggregate(column_scores),
+               "tables_by_gold_size": {b: aggregate(buckets[b]) for b in sorted(buckets)}}
     return summary, rows
 
 

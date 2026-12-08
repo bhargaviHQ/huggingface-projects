@@ -36,6 +36,15 @@ def test_schema_order(examples):
     assert summary["tables"]["needed"] == 3
 
 
+def test_breakdown_by_gold_size(examples):
+    summary, _ = evaluate.evaluate(SchemaOrderRetriever(), examples, ks=(1, 2, 4))
+    by = summary["tables_by_gold_size"]
+    assert set(by) == {"1", "2"}
+    assert by["1"]["questions"] == 2 and by["2"]["questions"] == 1
+    assert by["2"]["complete@2"] == 0.0 and by["1"]["complete@2"] == 50.0
+    assert [evaluate.gold_bucket(n) for n in (1, 2, 3, 5)] == ["1", "2", "3+", "3+"]
+
+
 def test_random_is_seeded(examples):
     a = evaluate.evaluate(RandomRetriever(seed=3), examples)[1]
     b = evaluate.evaluate(RandomRetriever(seed=3), examples)[1]
