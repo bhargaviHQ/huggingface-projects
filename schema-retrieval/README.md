@@ -54,17 +54,37 @@ Tables are scored at k = 1, 3, 5 and 10, columns at 5, 10 and 20.
 
 ## Reference results
 
-Three reference retrievers check the harness and bound the results: `gold` (labelled tables first), `random` (seeded shuffle) and `schema-order` (alphabetical, which is what cutting a prompt after k tables does). Table metrics:
+Three reference retrievers check the harness and bound the results: `gold` (labelled tables first), `random` (seeded shuffle) and `schema-order` (alphabetical, which is what cutting a prompt after k tables does). Table metrics, from `python -m schema_retrieval.report results/*.json`:
 
 | Set | Retriever | complete@3 | complete@5 | complete@10 | Tables needed (median) |
 |---|---|---|---|---|---|
-| `spider_validation` (4 tables) | random | 74.2% | 87.2% | 99.0% | 3 |
-| `wide5_validation` (20 tables) | random | 10.3% | 17.7% | 41.5% | 12 |
-| `wide10_validation` (40 tables) | random | 5.4% | 8.8% | 17.4% | 25 |
-| `wide10_validation` | schema-order | 2.9% | 5.1% | 25.4% | 21 |
+| `spider_validation` | gold | 99.3% | 100.0% | 100.0% | 1 |
+| `spider_validation` | random | 74.2% | 87.2% | 99.0% | 3 |
+| `spider_validation` | schema-order | 74.5% | 88.5% | 99.1% | 3 |
+| `wide5_validation` | gold | 99.3% | 100.0% | 100.0% | 1 |
+| `wide5_validation` | random | 10.3% | 17.7% | 41.5% | 12 |
+| `wide5_validation` | schema-order | 5.9% | 18.7% | 47.8% | 11 |
 | `wide10_validation` | gold | 99.3% | 100.0% | 100.0% | 1 |
+| `wide10_validation` | random | 5.4% | 8.8% | 17.4% | 25 |
+| `wide10_validation` | schema-order | 2.9% | 5.1% | 25.4% | 21 |
 
 On Spider's own databases a random order already reaches 87% at k = 5, so the original set cannot tell retrievers apart; the wide sets can. Gold is below 100% at k = 3 only because 6 questions need 4 tables.
+
+The same numbers split by how many tables a question needs show where the difficulty is: questions that join tables.
+
+| Set | Retriever | 1 table | 2 tables | 3+ tables |
+|---|---|---|---|---|
+| `spider_validation` | gold | 100.0% | 100.0% | 100.0% |
+| `spider_validation` | random | 94.1% | 80.7% | 63.9% |
+| `spider_validation` | schema-order | 94.7% | 84.0% | 60.7% |
+| `wide5_validation` | gold | 100.0% | 100.0% | 100.0% |
+| `wide5_validation` | random | 27.2% | 5.8% | 1.6% |
+| `wide5_validation` | schema-order | 29.7% | 4.9% | 0.0% |
+| `wide10_validation` | gold | 100.0% | 100.0% | 100.0% |
+| `wide10_validation` | random | 14.8% | 1.2% | 0.0% |
+| `wide10_validation` | schema-order | 9.1% | 0.0% | 0.0% |
+
+complete@5; questions per column: 1: 508, 2: 326, 3+: 61.
 
 ## Quickstart
 
@@ -74,6 +94,7 @@ uv run pytest -q
 uv run python -m schema_retrieval.data          # downloads about 600 KB, writes data/eval/
 uv run python -m schema_retrieval.evaluate --retriever gold --set wide10_validation   # must be complete at k >= gold size
 uv run python -m schema_retrieval.evaluate --retriever random --set wide10_validation
+uv run python -m schema_retrieval.report results/*.json   # the tables above
 ```
 
 Results are written to `results/` (git-ignored).
