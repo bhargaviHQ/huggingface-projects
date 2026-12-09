@@ -1,7 +1,7 @@
 import pytest
 
 from schema_retrieval import data, evaluate
-from schema_retrieval.lexical import KeywordRetriever, stem, tokenize
+from schema_retrieval.lexical import BM25, BM25Retriever, KeywordRetriever, stem, tokenize
 from schema_retrieval.schema import Schema
 
 
@@ -26,7 +26,16 @@ def test_stem(word, expected):
     assert stem(word) == expected
 
 
-@pytest.mark.parametrize("cls", [KeywordRetriever])
+def test_bm25_prefers_rare_words_and_short_documents():
+    bm = BM25([["id", "stadium"], ["id", "singer"], ["id", "singer", "song", "age", "country"]])
+    s = bm.scores(["singer"])
+    assert s[0] == 0 and s[1] > s[2] > 0
+    # 'id' is in every document, so it adds less than 'stadium', which is in one
+    both = bm.scores(["id", "stadium"])
+    assert both[0] - bm.scores(["id"])[0] > bm.scores(["id"])[0]
+
+
+@pytest.mark.parametrize("cls", [KeywordRetriever, BM25Retriever])
 def test_table_ranking(cls, schema):
     r = cls()
     assert r.rank_tables("How many singers are there?", schema)[0] == "singer"
@@ -37,7 +46,7 @@ def test_table_ranking(cls, schema):
     assert sorted(r.rank_tables("zzz", schema)) == schema.table_names()
 
 
-@pytest.mark.parametrize("cls", [KeywordRetriever])
+@pytest.mark.parametrize("cls", [KeywordRetriever, BM25Retriever])
 def test_column_ranking(cls, schema):
     r = cls()
     cols = r.rank_columns("What is the average age of singers from each country?", schema)
@@ -53,7 +62,7 @@ def test_cli_runs_lexical_retrievers(concert_ddl, tmp_path):
     rows = [("q1", "c", "How many singers?", "SELECT count(*) FROM singer", concert_ddl),
             ("q2", "c", "Capacity of each stadium", "SELECT Capacity FROM stadium", concert_ddl)]
     data.write_jsonl(data.label(rows)[0], tmp_path / "eval" / "tiny.jsonl")
-    for name in ("keyword",):
+    for name in ("keyword", "bm25"):
         summary = evaluate.main(["--retriever", name, "--set", "tiny", "--data-dir", str(tmp_path),
                                  "--out-dir", str(tmp_path / "results")])
         assert summary["tables"]["complete@1"] == 100.0
