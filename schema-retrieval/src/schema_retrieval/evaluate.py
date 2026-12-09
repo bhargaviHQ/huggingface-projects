@@ -11,6 +11,8 @@ Reference retrievers, to check the harness and bound the results:
 - schema-order: tables as the schema lists them (alphabetical), which is what cutting a long
   prompt at k tables would do.
 
+Baseline that reads the question: keyword (schema_retrieval.lexical).
+
 Columns are ranked by the retriever too; by default a table's columns follow it in schema order.
 
 Table metrics are also broken down by how many tables a question needs (1, 2, 3+): most questions
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .data import DATA_DIR, Example, read_jsonl
+from .lexical import KeywordRetriever
 from .metrics import COLUMN_KS, KS, aggregate, score
 from .schema import Schema
 
@@ -112,7 +115,8 @@ def evaluate(retriever: Retriever, examples: list[Example], ks=KS, column_ks=COL
     return summary, rows
 
 
-RETRIEVERS = {"gold": None, "random": RandomRetriever, "schema-order": SchemaOrderRetriever}
+RETRIEVERS = {"gold": None, "random": RandomRetriever, "schema-order": SchemaOrderRetriever,
+              "keyword": KeywordRetriever}
 
 
 def main(argv: list[str] | None = None) -> dict:
