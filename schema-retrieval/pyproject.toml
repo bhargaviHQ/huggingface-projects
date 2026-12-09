@@ -12,6 +12,13 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Optional: embedding baselines. torch 2.12+ ships macOS wheels for macOS 14 only, so the cap
+# keeps it installable on macOS 13; Linux (CI, Kaggle) is not capped.
+embed = [
+    "sentence-transformers>=6.3.0",
+    "torch<2.12 ; sys_platform == 'darwin'",
+    "torch ; sys_platform != 'darwin'",
+]
 
 [build-system]
 requires = ["hatchling"]

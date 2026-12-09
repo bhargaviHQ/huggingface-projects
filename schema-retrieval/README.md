@@ -19,7 +19,7 @@ The plan and progress are in [ROADMAP.md](ROADMAP.md).
 | Step | What | Status |
 |---|---|---|
 | 1 | Evaluation set and metrics | Done |
-| 2 | Baselines: keyword matching, BM25, small embedding models | Planned |
+| 2 | Baselines: keyword matching, BM25, small embedding models | Done |
 | 3 | Fine-tuned retriever | Planned |
 | 4 | Retrieval plus text-to-SQL on wide schemas, and in the browser demo | Planned |
 
@@ -86,6 +86,58 @@ The same numbers split by how many tables a question needs show where the diffic
 
 complete@5; questions per column: 1: 508, 2: 326, 3+: 61.
 
+## Baselines
+
+Four retrievers that only see the question and the schema (table and column names, no data), none of them trained on Spider:
+
+- **keyword**: counts question words in a table's name (weight 2) and its column names. Identifiers are split on case and underscores, plurals cut back, and adjacent question words also tried joined (`high schoolers` matches `Highschooler`).
+- **bm25**: Okapi BM25 with the table name and the column names as two fields, document frequencies taken from the schema being searched.
+- **minilm**: [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (22M parameters), cosine similarity between the question and a one-line text per table, such as `singer: singer id, name, country, age`.
+- **bge-small**: [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) (33M parameters), the same way, with its query instruction.
+
+Both models run on CPU and are pinned by commit. A whole set (895 questions) takes under a minute on a laptop. Table metrics:
+
+| Set | Retriever | complete@3 | complete@5 | complete@10 | Tables needed (median) |
+|---|---|---|---|---|---|
+| `spider_validation` | keyword | 96.3% | 99.0% | 100.0% | 1 |
+| `spider_validation` | bm25 | 97.0% | 99.1% | 100.0% | 1 |
+| `spider_validation` | minilm | 95.3% | 99.2% | 99.9% | 1 |
+| `spider_validation` | bge-small | 96.4% | 99.4% | 100.0% | 1 |
+| `wide5_validation` | keyword | 87.9% | 92.2% | 98.4% | 1 |
+| `wide5_validation` | bm25 | 89.7% | 92.7% | 98.5% | 1 |
+| `wide5_validation` | minilm | 92.8% | 98.4% | 99.7% | 1 |
+| `wide5_validation` | bge-small | 92.4% | 97.0% | 99.9% | 1 |
+| `wide10_validation` | keyword | 85.3% | 90.5% | 93.6% | 1 |
+| `wide10_validation` | bm25 | 88.7% | 92.0% | 94.3% | 1 |
+| `wide10_validation` | minilm | 88.7% | 96.6% | 99.4% | 1 |
+| `wide10_validation` | bge-small | 89.6% | 96.0% | 99.7% | 1 |
+
+By number of tables needed:
+
+| Set | Retriever | 1 table | 2 tables | 3+ tables |
+|---|---|---|---|---|
+| `spider_validation` | keyword | 100.0% | 98.5% | 93.4% |
+| `spider_validation` | bm25 | 100.0% | 98.5% | 95.1% |
+| `spider_validation` | minilm | 100.0% | 98.5% | 96.7% |
+| `spider_validation` | bge-small | 100.0% | 99.7% | 93.4% |
+| `wide5_validation` | keyword | 99.4% | 85.3% | 68.9% |
+| `wide5_validation` | bm25 | 99.0% | 85.9% | 77.0% |
+| `wide5_validation` | minilm | 99.8% | 98.2% | 88.5% |
+| `wide5_validation` | bge-small | 99.8% | 96.0% | 78.7% |
+| `wide10_validation` | keyword | 99.2% | 82.5% | 60.7% |
+| `wide10_validation` | bm25 | 99.0% | 84.7% | 72.1% |
+| `wide10_validation` | minilm | 99.8% | 94.8% | 80.3% |
+| `wide10_validation` | bge-small | 99.8% | 93.9% | 75.4% |
+
+complete@5; questions per column: 1: 508, 2: 326, 3+: 61.
+
+- On Spider's own databases every baseline is complete at k = 5 for 99% of questions, so the original set cannot separate them. On the wide sets it can.
+- Questions about one table are nearly solved by every method (99% or more at k = 5). The difference is in joins: on `wide10`, questions that need 3 or more tables are complete at k = 5 for 61% (keyword), 72% (BM25), 75% (bge-small) and 80% (MiniLM).
+- The small embedding models beat BM25 by 4 to 6 points at k = 5 on the wide sets, and by more on columns: on `wide10`, complete@20 for columns is 64% for BM25 and 92% to 95% for the embedding models.
+- These numbers flatter word matching. Spider's questions were written by people looking at the schema, so they reuse table and column names far more than real users would.
+
+Why each method misses, from `python -m schema_retrieval.errors` (see [DESIGN.md](DESIGN.md)): most BM25 misses are link tables the question never names (`has_pet`, `singer_in_concert`); most embedding misses are tables of another database with a similar name taking the slot (`country` and `countries` in a schema that holds both `world_1` and `car_1`).
+
 ## Quickstart
 
 ```bash
@@ -94,7 +146,16 @@ uv run pytest -q
 uv run python -m schema_retrieval.data          # downloads about 600 KB, writes data/eval/
 uv run python -m schema_retrieval.evaluate --retriever gold --set wide10_validation   # must be complete at k >= gold size
 uv run python -m schema_retrieval.evaluate --retriever random --set wide10_validation
+uv run python -m schema_retrieval.evaluate --retriever bm25 --set wide10_validation
 uv run python -m schema_retrieval.report results/*.json   # the tables above
+uv run python -m schema_retrieval.errors --set wide10_validation --k 5 keyword bm25   # why questions are missed
+```
+
+The embedding baselines need the optional `embed` group (sentence-transformers and torch, and a download of about 220 MB of model weights on first use):
+
+```bash
+uv sync --group embed
+uv run --group embed python -m schema_retrieval.evaluate --retriever bge-small --set wide10_validation
 ```
 
 Results are written to `results/` (git-ignored).

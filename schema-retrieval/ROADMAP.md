@@ -13,15 +13,15 @@ Goal: a retriever that picks the tables and columns a question needs from a wide
 - [x] Results by number of gold tables; README tables generated from results files (`report.py`)
 - [x] Dataset card and Hub packaging (`hub.py`); upload as `bhargavis/schema-retrieval-eval`
 
-## Step 2: baselines (next)
+## Step 2: baselines (done)
 
-- [ ] Keyword overlap between the question and table and column names
-- [ ] BM25 over table descriptions built from the schema
-- [ ] Small embedding models, on CPU
-- [ ] Error analysis: which questions each method misses, and why
-- [ ] Design notes (DESIGN.md)
+- [x] Keyword overlap between the question and table and column names (`lexical.py`)
+- [x] BM25 over table names and column names, as two fields (`lexical.py`)
+- [x] Small embedding models on CPU: all-MiniLM-L6-v2 and bge-small-en-v1.5, pinned by commit (`embed.py`)
+- [x] Error analysis: which questions each method misses, and why (`errors.py`)
+- [x] Design notes (DESIGN.md)
 
-## Step 3: fine-tuned retriever
+## Step 3: fine-tuned retriever (next)
 
 - [ ] Training pairs from `spider_train` (question, gold table) with hard negatives from the same and merged schemas
 - [ ] Fine-tune a small embedding model or reranker (Kaggle GPU, with a CPU fallback)
