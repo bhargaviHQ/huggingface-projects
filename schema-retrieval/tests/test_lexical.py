@@ -1,7 +1,7 @@
 import pytest
 
 from schema_retrieval import data, evaluate
-from schema_retrieval.lexical import BM25, BM25Retriever, KeywordRetriever, stem, tokenize
+from schema_retrieval.lexical import BM25, BM25Retriever, KeywordRetriever, query_tokens, stem, tokenize
 from schema_retrieval.schema import Schema
 
 
@@ -16,6 +16,18 @@ def test_tokenize_splits_identifiers_and_drops_stopwords():
     assert tokenize("concert_ID") == ["concert", "id"]
     assert tokenize("HTTPServer") == ["http", "server"]
     assert tokenize("What are the names of all the stadiums?") == ["name", "stadium"]
+
+
+def test_query_tokens_join_adjacent_words():
+    assert query_tokens("high schoolers") == ["high", "schooler", "highschooler"]
+    assert query_tokens("singers") == ["singer"]
+
+
+@pytest.mark.parametrize("cls", [KeywordRetriever, BM25Retriever])
+def test_compound_table_names(cls):
+    schema = Schema.from_ddl("CREATE TABLE Highschooler(ID BIGINT, grade BIGINT);;\n"
+                             "CREATE TABLE school(ID BIGINT, \"name\" VARCHAR);;")
+    assert cls().rank_tables("How many high schoolers are in grade 9?", schema)[0] == "highschooler"
 
 
 @pytest.mark.parametrize("word,expected", [

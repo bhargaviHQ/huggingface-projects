@@ -18,7 +18,8 @@ match "singers" better than `singer.age` matches "age".
 Names are split the way people write them: `Song_release_year`, `songReleaseYear` and
 `song release year` all give `song release year`. Words are lower-cased and plurals cut back with
 a small suffix rule, which is enough for Spider's English names; a stemmer is not worth a
-dependency here.
+dependency here. Questions also get each pair of adjacent words joined into one, for compound
+table names (`Highschooler`), the most missed table in the first error analysis.
 """
 
 from __future__ import annotations
@@ -61,6 +62,13 @@ def tokenize(text: str) -> list[str]:
     return words
 
 
+def query_tokens(text: str) -> list[str]:
+    """Question words plus each adjacent pair written as one word, so "high schoolers" also gives
+    `highschooler` and can match a table named Highschooler. Schema names are not joined."""
+    words = tokenize(text)
+    return words + [a + b for a, b in zip(words, words[1:])]
+
+
 def _column_key(table: str, column: str) -> str:
     return f"{table}.{column.lower()}"
 
@@ -98,14 +106,14 @@ class KeywordRetriever(_Cached):
         return self.TABLE_WEIGHT * len(q & name) + len(q & (in_cols - name))
 
     def rank_tables(self, question, schema):
-        q = set(tokenize(question))
+        q = set(query_tokens(question))
         index = self._get(schema)
         order = schema.table_names()
         scores = {k: self._table_score(q, *index[k]) for k in order}
         return sorted(order, key=lambda k: -scores[k])  # stable: ties keep schema order
 
     def rank_columns(self, question, schema):
-        q = set(tokenize(question))
+        q = set(query_tokens(question))
         index = self._get(schema)
         tables = self.rank_tables(question, schema)
         rank = {t: i for i, t in enumerate(tables)}
@@ -164,7 +172,7 @@ class BM25Retriever(_Cached):
 
     def _table_scores(self, question, schema) -> dict[str, float]:
         order, names, columns, _, _ = self._get(schema)
-        q = tokenize(question)
+        q = query_tokens(question)
         return {k: self.NAME_WEIGHT * n + c for k, n, c in zip(order, names.scores(q), columns.scores(q))}
 
     def rank_tables(self, question, schema):
@@ -175,7 +183,7 @@ class BM25Retriever(_Cached):
         _, _, _, col_keys, cols = self._get(schema)
         tscores = self._table_scores(question, schema)
         top = max(tscores.values(), default=0.0) or 1.0
-        cscores = cols.scores(tokenize(question))
+        cscores = cols.scores(query_tokens(question))
         scored = [(s + self.TABLE_BONUS * tscores[t] / top, i, key)
                   for i, ((t, key), s) in enumerate(zip(col_keys, cscores))]
         scored.sort(key=lambda x: (-x[0], x[1]))
