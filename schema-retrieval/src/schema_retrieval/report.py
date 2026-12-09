@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 SET_ORDER = ["spider_validation", "wide5_validation", "wide10_validation"]
-RETRIEVER_ORDER = ["gold", "random", "schema-order"]  # others sort after these, by name
+RETRIEVER_ORDER = ["gold", "random", "schema-order", "keyword", "bm25", "minilm", "bge-small"]  # others after, by name
 COLUMNS = ["complete@3", "complete@5", "complete@10"]
 
 
