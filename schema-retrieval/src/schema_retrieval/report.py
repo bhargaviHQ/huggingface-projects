@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 
 SET_ORDER = ["spider_validation", "wide5_validation", "wide10_validation"]
-RETRIEVER_ORDER = ["gold", "random", "schema-order", "keyword", "bm25", "minilm", "bge-small"]  # others after, by name
+RETRIEVER_ORDER = ["gold", "random", "schema-order", "keyword", "bm25", "minilm", "bge-small"]  # others after, by name;
+# "<name>+joins" follows <name>
 COLUMNS = ["complete@3", "complete@5", "complete@10"]
 
 
@@ -22,7 +23,8 @@ def _order(results: list[dict]) -> list[dict]:
     def key(r):
         s, n = r["set"], r["retriever"]
         return (SET_ORDER.index(s) if s in SET_ORDER else len(SET_ORDER), s,
-                RETRIEVER_ORDER.index(n) if n in RETRIEVER_ORDER else len(RETRIEVER_ORDER), n)
+                RETRIEVER_ORDER.index(base) if (base := n.removesuffix("+joins")) in RETRIEVER_ORDER
+                else len(RETRIEVER_ORDER), base, n)
     return sorted(results, key=key)
 
 

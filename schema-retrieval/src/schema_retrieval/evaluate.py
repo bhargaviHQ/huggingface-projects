@@ -12,7 +12,8 @@ Reference retrievers, to check the harness and bound the results:
   prompt at k tables would do.
 
 Baselines that read the question: keyword and bm25 (schema_retrieval.lexical), and small embedding
-models (schema_retrieval.embed; needs `uv run --group embed`).
+models (schema_retrieval.embed; needs `uv run --group embed`). `--joins` adds the tables the top
+ones refer to through keys (schema_retrieval.expand).
 
 Columns are ranked by the retriever too; by default a table's columns follow it in schema order.
 
@@ -31,6 +32,7 @@ from typing import Protocol
 
 from .data import DATA_DIR, Example, read_jsonl
 from .embed import MODELS, EmbeddingRetriever
+from .expand import Expanded
 from .lexical import BM25Retriever, KeywordRetriever
 from .metrics import COLUMN_KS, KS, aggregate, score
 from .schema import Schema
@@ -126,6 +128,7 @@ RETRIEVERS = {"gold": None, "random": RandomRetriever, "schema-order": SchemaOrd
 def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--retriever", choices=sorted(RETRIEVERS), required=True)
+    ap.add_argument("--joins", action="store_true", help="expand the ranking along key links (schema_retrieval.expand)")
     ap.add_argument("--set", default="wide10_validation", help="name of a file in data/eval/, without .jsonl")
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR)
     ap.add_argument("--out-dir", type=Path, default=ROOT / "results")
@@ -133,6 +136,8 @@ def main(argv: list[str] | None = None) -> dict:
 
     examples = read_jsonl(args.data_dir / "eval" / f"{args.set}.jsonl")
     retriever = GoldRetriever(examples) if args.retriever == "gold" else RETRIEVERS[args.retriever]()
+    if args.joins:
+        retriever = Expanded(retriever)
     summary, rows = evaluate(retriever, examples)
     summary["set"] = args.set
     args.out_dir.mkdir(parents=True, exist_ok=True)
