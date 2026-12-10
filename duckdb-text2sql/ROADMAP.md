@@ -50,7 +50,7 @@ Next:
 - [x] Merge the adapter and convert to GGUF (`scripts/export_gguf.sh`), then score it on the same CPU setup as the phase 0 baseline: `Q8_0` 60.0% (same as on GPU, above the off-the-shelf 2B at 50.0%); `Q4_K_M` 46.0%, so 4-bit costs the fine-tuned model 7 of 50 questions while the base model loses none
 - [ ] Decide whether to make the adapter public
 
-### Phase 3: reinforcement learning with execution rewards (paused)
+### Phase 3: reinforcement learning with execution rewards (first run done)
 
 Everything is built and tested, but the full training run did not complete (the Kaggle session stayed queued for a GPU), so v1.0 ships run 2 and this phase continues after the release.
 
@@ -61,9 +61,12 @@ Everything is built and tested, but the full training run did not complete (the 
 - [x] GRPO script (`grpo.py`, TRL's GRPOTrainer) that continues training the run 2 adapter, with model tests on a tiny Qwen3.5 and a Kaggle notebook (`notebooks/kaggle_grpo.ipynb`)
 - [x] Scan on Kaggle: sample 8 answers from run 2 for 1,000 training questions; GRPO only learns from questions with mixed results. 553 mixed, 393 always right, 54 never right; 2.6 s per question
 - [x] Smoke test of the training job: steps with overflowing fp16 gradients are skipped while the scaler settles, then every LoRA tensor changes
-- [ ] GRPO run on the mixed questions; the main target is wrong column names on unseen schemas. Not completed: the Kaggle session stayed queued
+- [x] GRPO run on the 553 mixed questions (Kaggle T4, 74 minutes): Spider validation 66.0% to 68.4% (48 gained, 27 lost, p = 0.02); hand-written and DuckDB-specific sets flat. Wrong column names, the main target, not reduced (92 to 91)
 - [ ] Try picking among several samples at inference time by running them (the scan shows at least one of 8 is right for 946 of 1,000 questions, all 8 for only 393)
-- [ ] Compare against run 2 on the same evaluation sets, in the same session
+- [x] Compare against run 2 on the same evaluation sets, in the same session
+- [ ] Second seed of the GRPO run, to confirm the Spider gain
+- [x] Publish the GRPO adapter in v1.1 ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo))
+- [ ] GGUF of the GRPO adapter for the browser demo, if a second seed confirms the gain
 
 ### Phase 4: demo and release (done)
 
@@ -79,7 +82,7 @@ Everything is built and tested, but the full training run did not complete (the 
 - [x] Release checks: `text2sql.release` compares the model, dataset and Space files on the Hub with the repository; a test keeps personal data and tokens out of tracked files
 - [x] v1.0 release with run 2 ([CHANGELOG.md](CHANGELOG.md))
 - [x] Design notes: decisions, alternatives and what did not work ([DESIGN.md](DESIGN.md))
-- [ ] Write-up of the final results, after the GRPO run
+- [x] Write-up of the GRPO results (README, DESIGN.md)
 
 ## Known limitations
 
@@ -103,3 +106,5 @@ These affect how the results should be read.
 | 2026-12-02 | Execution reward and SQL sandbox for phase 3, checked against run 1's predictions |
 | 2026-12-03 | Second LoRA run on v2 data: hard questions 1 to 6 of 13, per-group ranking fixed, Spider validation flat at 66.5% |
 | 2026-12-04 | GRPO scan: 553 of 1,000 training questions have mixed results; run 2 exported to GGUF, `Q8_0` matches the GPU score on CPU |
+| 2026-12-07 | v1.0 released with run 2; full GRPO run: Spider validation 66.0% to 68.4%, other sets flat |
+| 2026-12-10 | v1.1: GRPO adapter published |

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-12-10)
+
+The GRPO adapter is published: [bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo). It continues training run 2 with reinforcement learning (GRPO) and an execution reward. The GGUF and the browser demo still use run 2.
+
+| Evaluation set | Run 2 | v1.1 GRPO adapter |
+|---|---|---|
+| Hand-written questions, 4 DuckDB databases (50) | 60.0% | 60.0% |
+| Spider-DuckDB validation v2, 20 unseen databases (895) | 66.0% | 68.4% |
+| DuckDB-specific validation v2, held-out database (220) | 85.5% | 85.9% |
+
+Both scored in the same session on the same questions. On Spider validation 48 questions were gained and 27 lost (exact McNemar test, p = 0.02). Made-up column names, the main target, are not reduced (92 to 91 errors).
+
+### Training
+- Full GRPO run on the 553 training questions where run 2's 8 samples disagree; 138 steps on a Kaggle T4, 74 minutes.
+
+### Documentation
+- GRPO results and what they mean in the README and DESIGN.md; model card for the adapter, checked by `text2sql.release`.
+
 ## 1.0.0 (2026-12-07)
 
 First release. The model is run 2: Qwen3.5-0.8B with a LoRA adapter, published merged as a `Q8_0` GGUF and running in a browser demo. Numbers are execution accuracy: a query counts only if it runs and returns the reference rows.
