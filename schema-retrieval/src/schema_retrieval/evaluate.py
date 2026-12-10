@@ -127,7 +127,9 @@ RETRIEVERS = {"gold": None, "random": RandomRetriever, "schema-order": SchemaOrd
 
 def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--retriever", choices=sorted(RETRIEVERS), required=True)
+    ap.add_argument("--retriever", choices=sorted(RETRIEVERS))
+    ap.add_argument("--model-path", help="a fine-tuned embedding model (folder or Hub repository) instead")
+    ap.add_argument("--name", help="name for the --model-path model in results (default: its folder name)")
     ap.add_argument("--joins", action="store_true", help="expand the ranking along key links (schema_retrieval.expand)")
     ap.add_argument("--set", default="wide10_validation", help="name of a file in data/eval/, without .jsonl")
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR)
@@ -135,7 +137,15 @@ def main(argv: list[str] | None = None) -> dict:
     args = ap.parse_args(argv)
 
     examples = read_jsonl(args.data_dir / "eval" / f"{args.set}.jsonl")
-    retriever = GoldRetriever(examples) if args.retriever == "gold" else RETRIEVERS[args.retriever]()
+    if args.model_path:
+        name = args.name or Path(args.model_path).name
+        retriever = EmbeddingRetriever(name, path=args.model_path)
+    elif args.retriever == "gold":
+        retriever = GoldRetriever(examples)
+    elif args.retriever:
+        retriever = RETRIEVERS[args.retriever]()
+    else:
+        ap.error("give --retriever or --model-path")
     if args.joins:
         retriever = Expanded(retriever)
     summary, rows = evaluate(retriever, examples)

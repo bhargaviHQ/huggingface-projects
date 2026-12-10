@@ -432,3 +432,4 @@ results/
 *.duckdb.wal
 *.gguf
 CLAUDE.md
+models/

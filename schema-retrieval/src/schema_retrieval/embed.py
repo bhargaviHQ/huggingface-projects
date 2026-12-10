@@ -9,7 +9,8 @@ stemming, since the models have their own tokenizers. The question and the texts
 an off-the-shelf model on CPU, without fine-tuning. A column's score is its own similarity plus
 half its table's, as in the BM25 baseline.
 
-Models are pinned by commit, like the dataset. sentence-transformers is in the optional `embed`
+Models are pinned by commit, like the dataset. A fine-tuned model (schema_retrieval.train) is
+loaded from a folder or Hub repository with `--model-path`, with the query prompt saved in it. sentence-transformers is in the optional `embed`
 dependency group, so the default install and CI do not pull in torch; tests use a fake encoder.
 """
 
@@ -28,7 +29,7 @@ Encoder = Callable[[Sequence[str]], list[list[float]]]
 @dataclass(frozen=True)
 class Model:
     repo: str
-    revision: str
+    revision: str | None
     query_prefix: str = ""
 
 
@@ -63,8 +64,9 @@ def _dot(a: Sequence[float], b: Sequence[float]) -> float:
     return sum(x * y for x, y in zip(a, b))
 
 
-def load_encoder(model: Model, batch_size: int = 64) -> Encoder:
-    """A sentence-transformers model on CPU, pinned to `model.revision`."""
+def load_encoder(model: Model, batch_size: int = 64) -> tuple[Encoder, str]:
+    """A sentence-transformers model on CPU, pinned to `model.revision`, and its query prompt:
+    `model.query_prefix`, or for a fine-tuned model the "query" prompt saved with it."""
     from sentence_transformers import SentenceTransformer  # optional dependency
 
     st = SentenceTransformer(model.repo, revision=model.revision, device="cpu")
@@ -72,22 +74,26 @@ def load_encoder(model: Model, batch_size: int = 64) -> Encoder:
     def encode(texts):
         return st.encode(list(texts), batch_size=batch_size, normalize_embeddings=True).tolist()
 
-    return encode
+    return encode, model.query_prefix or st.prompts.get("query", "")
 
 
 class EmbeddingRetriever(_Cached):
     TABLE_BONUS = 0.5
 
-    def __init__(self, name: str, encoder: Encoder | None = None, query_prefix: str | None = None):
+    def __init__(self, name: str, encoder: Encoder | None = None, query_prefix: str | None = None,
+                 path: str | None = None):
+        """A model from MODELS by `name`, or a fine-tuned one from `path` (a folder or a Hub
+        repository) under that name; `encoder` replaces the model in tests."""
         super().__init__()
         self.name = name
-        model = MODELS.get(name)
+        model = Model(path, None) if path else MODELS.get(name)
+        saved_prefix = ""
         if encoder is None:
             if model is None:
                 raise ValueError(f"unknown model {name!r}; known: {', '.join(MODELS)}")
-            encoder = load_encoder(model)
+            encoder, saved_prefix = load_encoder(model)
         self.encode = encoder
-        self.query_prefix = query_prefix if query_prefix is not None else (model.query_prefix if model else "")
+        self.query_prefix = query_prefix if query_prefix is not None else saved_prefix
         self._last: tuple[str, list[float]] | None = None
 
     def _build(self, schema):
