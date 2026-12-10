@@ -20,7 +20,7 @@ The plan and progress are in [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | 1 | Evaluation set and metrics | Done |
 | 2 | Baselines: keyword matching, BM25, small embedding models | Done |
-| 3 | Fine-tuned retriever | Planned |
+| 3 | Join expansion; fine-tuned retriever | In progress |
 | 4 | Retrieval plus text-to-SQL on wide schemas, and in the browser demo | Planned |
 
 ## Evaluation set
@@ -138,6 +138,19 @@ complete@5; questions per column: 1: 508, 2: 326, 3+: 61.
 
 Why each method misses, from `python -m schema_retrieval.errors` (see [DESIGN.md](DESIGN.md)): most BM25 misses are link tables the question never names (`has_pet`, `singer_in_concert`); most embedding misses are tables of another database with a similar name taking the slot (`country` and `countries` in a schema that holds both `world_1` and `car_1`).
 
+## Join expansion
+
+Most tables that every baseline misses are parents reached through a key: "names of poker players" needs `people`, because `poker_player` holds only `People_ID`. The schemas declare no foreign keys, but keys are named consistently, so `--joins` follows each of the top 3 tables with the tables it refers to by key name (`expand.py`). The setting was chosen on a wide version of the training split. complete@5 for tables:
+
+| Retriever | `spider_validation` | +joins | `wide10_validation` | +joins |
+|---|---|---|---|---|
+| keyword | 99.0% | 98.5% | 90.5% | 90.7% |
+| bm25 | 99.1% | 98.8% | 92.0% | 93.0% |
+| minilm | 99.2% | 98.9% | 96.6% | 97.7% |
+| bge-small | 99.4% | 99.4% | 96.0% | 96.4% |
+
+It helps on wide schemas, most at k = 3 (MiniLM on `wide10`: 88.7% to 93.6%), and costs a little on Spider's own small databases, where the added tables take slots from other gold tables. Details in [DESIGN.md](DESIGN.md#join-expansion).
+
 ## Quickstart
 
 ```bash
@@ -156,6 +169,15 @@ The embedding baselines need the optional `embed` group (sentence-transformers a
 ```bash
 uv sync --group embed
 uv run --group embed python -m schema_retrieval.evaluate --retriever bge-small --set wide10_validation
+uv run --group embed python -m schema_retrieval.evaluate --retriever bge-small --joins --set wide10_validation
 ```
 
-Results are written to `results/` (git-ignored).
+Fine-tuning builds training triplets from Spider's training split and trains bge-small on them. The full run is for a GPU ([`notebooks/kaggle_finetune.ipynb`](notebooks/kaggle_finetune.ipynb) on a free Kaggle T4); on a laptop CPU it takes about 17 s per step of 64 triplets, so `--max-rows` trains on a slice. The first 2,048 triplets (32 steps, 7 minutes on CPU) already raise bge-small's complete@3 on `wide10_validation` from 89.6% to 91.1%; see [DESIGN.md](DESIGN.md#fine-tuning).
+
+```bash
+uv run python -m schema_retrieval.pairs                     # data/train/triplets_wide10.jsonl
+uv run --group embed python -m schema_retrieval.train --out models/bge-small-tables --max-rows 2048
+uv run --group embed python -m schema_retrieval.evaluate --model-path models/bge-small-tables --set wide10_validation
+```
+
+Results are written to `results/` and models to `models/` (both git-ignored).

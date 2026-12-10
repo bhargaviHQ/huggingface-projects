@@ -21,11 +21,14 @@ Goal: a retriever that picks the tables and columns a question needs from a wide
 - [x] Error analysis: which questions each method misses, and why (`errors.py`)
 - [x] Design notes (DESIGN.md)
 
-## Step 3: fine-tuned retriever (next)
+## Step 3: join expansion and a fine-tuned retriever (in progress)
 
-- [ ] Training pairs from `spider_train` (question, gold table) with hard negatives from the same and merged schemas
-- [ ] Fine-tune a small embedding model or reranker (Kaggle GPU, with a CPU fallback)
-- [ ] Compare with the baselines on the wide sets; publish the model
+- [x] Join expansion along key names, chosen on a wide training set: helps every retriever on the wide sets, costs a little on Spider's small databases (`expand.py`, `--joins`)
+- [x] Training triplets from `spider_train` on wide schemas: (question, gold table, hard negative), negatives from BM25's top non-gold tables, other gold tables never negatives (`pairs.py`)
+- [x] Fine-tuning script for bge-small with in-batch and hard negatives, query instruction saved with the model (`train.py`); evaluation of a fine-tuned model with `--model-path`
+- [x] Kaggle notebook (`notebooks/kaggle_finetune.ipynb`) and a CPU check on a slice of the triplets
+- [ ] Full run on a Kaggle T4; compare with the baselines on the wide sets
+- [ ] Publish the model with a card
 
 ## Step 4: retrieval plus text-to-SQL
 
