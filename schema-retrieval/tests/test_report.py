@@ -25,3 +25,10 @@ def test_by_gold_size_table():
     assert out.splitlines()[0] == "| Set | Retriever | 1 table | 2 tables | 3+ tables |"
     assert out.splitlines()[2] == "| `wide10_validation` | random | 14.8% | 1.2% | 0.0% |"
     assert out.endswith("complete@5; questions per column: 1: 508, 2: 326, 3+: 61.")
+
+
+def test_joins_rows_follow_their_base():
+    names = ["bm25+joins", "zeta", "minilm", "bm25", "minilm+joins", "random"]
+    rs = [result("wide10_validation", n, 50.0) for n in names]
+    rows = [ln.split(" | ")[1] for ln in report.main_table(rs).splitlines()[2:]]
+    assert rows == ["random", "bm25", "bm25+joins", "minilm", "minilm+joins", "zeta"]

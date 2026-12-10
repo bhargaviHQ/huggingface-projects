@@ -54,9 +54,47 @@ What the missed questions look like:
 
 The methods fail on different questions: 10 questions are missed by all four, while MiniLM and bge-small each miss about 15 the others get. That makes a hybrid (BM25 plus embeddings) worth a run, but it does not address groups 1 and 2.
 
+## Join expansion
+
+`--joins` (`expand.py`) follows up on the largest group of misses, parent tables reached through a key. There are no foreign-key constraints in the schemas, so links come from the naming convention: a table's first column is its key, and a table with a column of that name refers to it (`poker_player.People_ID` to `people`). Names count as keys if they end in `_id` or `_code`, or in `ID`, `Id` or `Code` after a lower-case letter; a bare `id` is too common to mean anything, and `valid` is not a key. After the base ranking, each of the top 3 tables is followed by the tables it refers to, and the rest keep their order.
+
+The setting was chosen on a wide version of the training split (Spider's training databases merged 10 at a time), not on validation. On it, parent tables raised complete@5 from 90.3% to 91.5% (BM25) and from 90.8% to 92.7% (MiniLM). Expanding only the top 1 or 2 tables tied with 3 for BM25 and was lower for MiniLM. Also moving up link tables (a table that refers to two tables already placed, such as `has_pet`) lowered complete@5 slightly for both (measured before the key rule was tightened), so it was dropped. Link tables mostly arrive anyway, because one whose first column is a key (`has_pet(StuID, PetID)`) counts as owning that name, so `student` refers to it.
+
+On validation, complete@5 for tables:
+
+| Retriever | `spider` | `spider` +joins | `wide10` | `wide10` +joins |
+|---|---|---|---|---|
+| keyword | 99.0% | 98.5% | 90.5% | 90.7% |
+| bm25 | 99.1% | 98.8% | 92.0% | 93.0% |
+| minilm | 99.2% | 98.9% | 96.6% | 97.7% |
+| bge-small | 99.4% | 99.4% | 96.0% | 96.4% |
+
+- On the wide sets it helps every retriever, most at k = 3 (MiniLM 88.7% to 93.6% on `wide10`). The gain is in questions that join two tables (MiniLM 94.8% to 97.9%).
+- On Spider's own small databases it costs a little, and for questions needing 3 or more tables it costs more (MiniLM 96.7% to 90.2% at k = 5): parent tables take slots from other gold tables. In a database of 4 tables there is little left to find.
+- It is a naming heuristic, so it only works where keys are named consistently. A real warehouse with declared foreign keys should use those instead.
+
+## Fine-tuning
+
+The embedding models' misses are mostly look-alike tables from another database, so the training data puts those in front of the model. `pairs.py` merges Spider's training databases 10 at a time, as for the wide evaluation sets, and writes one triplet per (question, gold table, hard negative): the negatives are BM25's 3 highest-ranked tables that the question does not use, from its own database or another. That gives 28,393 triplets from 6,195 questions. A question's other gold tables are never negatives. They could still meet in one batch through in-batch negatives, so training uses sentence-transformers' no-duplicates sampler, which keeps rows with the same question apart.
+
+`train.py` fine-tunes bge-small with MultipleNegativesRankingLoss (the row's hard negative plus every other row's positive in the batch). Settings are fixed rather than tuned, since tuning them on validation would make it a test set no longer: one epoch, batch 64, learning rate 2e-5, 10% warmup, seed 0. The query instruction is saved with the model, so evaluation uses the one it was trained with.
+
+bge-small rather than MiniLM: the two are close untuned (MiniLM a little ahead on tables, bge-small on columns), and bge-small's query instruction separates questions from table descriptions, which fits an asymmetric task.
+
+The full set is 444 steps. On this laptop's CPU a step takes about 17 seconds, so the full run goes to a Kaggle T4 (`notebooks/kaggle_finetune.ipynb`). As a check, the first 2,048 shuffled triplets (32 steps, 7 minutes on CPU) already move bge-small on the wide sets:
+
+| Set | Metric | bge-small | after 32 steps | Gained / lost |
+|---|---|---|---|---|
+| `wide10_validation` | complete@3 | 89.6% | 91.1% | 22 / 9 |
+| `wide10_validation` | complete@5 | 96.0% | 97.0% | 15 / 6 |
+| `wide5_validation` | complete@5 | 97.0% | 98.2% | 13 / 2 |
+| `spider_validation` | complete@5 | 99.4% | 99.2% | |
+
+On Spider's own databases it is flat, as expected when there are few distractors. Column metrics did not change (complete@20 on `wide10`: 94.9% to 95.1%); training is on tables only.
+
 ## What this means for the next steps
 
-- **Join expansion.** Spider-DuckDB's schemas have no foreign-key constraints, but keys are named consistently (`People_ID`, `Singer_ID`, `StuID`). After ranking, adding the tables that top-ranked tables point to (by column name, `people_id` to `people`) or that point to two top-ranked tables (link tables) targets groups 1 and 2 directly. It costs a slot in the top k, so it should be measured as complete@k with the expansion counted.
-- **Fine-tuning (Step 3).** Training on `spider_train` with hard negatives taken from other databases in the same merged schema targets group 3. bge-small is the base to fine-tune: close to MiniLM on tables, better on columns, and it takes a query instruction, which leaves room to teach it the task.
+- **Join expansion.** Done; see [Join expansion](#join-expansion).
+- **Fine-tuning (Step 3).** Built, with a CPU check; see [Fine-tuning](#fine-tuning). The full run is on Kaggle.
 - **Columns.** Column retrieval is much weaker than table retrieval for every method (BM25 needs a median of 9 columns to cover a question, the embedding models 4). If the SQL model gets whole tables, this matters less. If it gets only columns, column retrieval needs its own work.
 - **A less friendly test.** The Spider questions overstate lexical methods. Paraphrased questions that avoid schema words, or a schema with renamed tables, would show how much of the embedding models' lead is real.
