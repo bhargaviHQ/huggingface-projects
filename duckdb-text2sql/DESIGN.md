@@ -161,11 +161,25 @@ Training uses only the 553 mixed questions. The scan also measured sampling spee
 
 The first smoke test logged `grad_norm: nan` on every step. With fp16, the gradient scaler starts at a high scale, and steps whose gradients overflow are skipped while it halves the scale. Two steps could not show whether training would ever update the weights, so the script now reports how many steps had finite gradients and how many LoRA tensors changed. The 6-step smoke test then showed the expected pattern: 5 skipped steps while the scale settled, then normal updates, with every LoRA tensor changed.
 
-### Status: built and tested, full run not finished
+### Result of the first run
 
-Everything GRPO needs is built and tested: the reward, the sandbox, the scan, the training script with its model tests, and a smoke test on Kaggle that updated every LoRA tensor. The full training run did not complete: the Kaggle session stayed queued waiting for a GPU. Rather than hold the release for it, v1.0 ships run 2, and GRPO is left as the next experiment, ready to run from `notebooks/kaggle_grpo.ipynb`.
+The full run trained on the 553 mixed questions in 74 minutes on a Kaggle T4 (138 steps of 4 questions with 8 samples each, learning rate 1e-5, `beta` 0, so no KL penalty against run 2). Run 2 and the new adapter were scored in the same session:
 
-The scan already says something useful. Among the 1,000 training questions, run 2 got at least one of 8 samples right for 946, but all 8 right for only 393. The model can often write the right query and does not reliably pick it, which is the gap GRPO is meant to close. Picking among several samples at inference time, for example by running them and preferring a result most samples agree on, is a cheaper way to use the same gap. These are training questions the model has seen, so the numbers are optimistic about unseen data.
+| Set | Questions | Run 2 | GRPO | Gained / lost |
+|---|---|---|---|---|
+| Hand-written | 50 | 60.0% | 60.0% | 0 / 0 |
+| DuckDB-specific validation | 220 | 85.5% | 85.9% | 5 / 4 |
+| Spider validation | 895 | 66.0% | 68.4% | 48 / 27 |
+
+The Spider gain is the first difference between two trained models in this project that is clearly larger than run-to-run noise (exact McNemar test, p = 0.02; run 1 against run 2 was 63 gained and 61 lost). But it is not the gain GRPO was aimed at. Made-up column names were the main error left after run 2, and the reward gives them 0, below a query that runs and returns the wrong rows (0.1). Binder errors for unknown columns went from 92 to 91. What fell were other execution errors (47 to 36), mostly references to tables not in the query or not in the schema (17 to 10) and failed type conversions (10 to 4), and wrong results (165 to 156). GROUP BY errors did not change (10).
+
+A likely reason: the model cannot learn a column name it has never seen. Spider validation uses databases absent from training, and the schema in the prompt is the only source of the right names. GRPO rewards picking from what the model already tends to write, so it helps with habits (casts, joining the tables it refers to) more than with reading an unfamiliar schema. Showing the model a smaller, more relevant schema is the other way to attack column names, which is what the schema-retrieval project measures.
+
+Two cautions: it is one seed, and the gain is on Spider, the same kind of question GRPO trained on. The hand-written and DuckDB-specific sets are the better test of transfer, and those did not move. The adapter is published in v1.1 with these numbers and cautions in its card. The GGUF and the browser demo still use run 2: a better Spider score from one seed is not yet a reason to change what people download.
+
+### What the scan showed
+
+Among the 1,000 training questions, run 2 got at least one of 8 samples right for 946, but all 8 right for only 393. The model can often write the right query and does not reliably pick it, which is the gap GRPO is meant to close. Picking among several samples at inference time, for example by running them and preferring a result most samples agree on, is a cheaper way to use the same gap. These are training questions the model has seen, so the numbers are optimistic about unseen data.
 
 ## 7. Running on CPU: GGUF and quantization
 
@@ -224,6 +238,7 @@ Worth recording, because the dead ends taught as much as the successes:
 - **4-bit quantization hurt the fine-tuned model** although it did not hurt the base model.
 - **The f16 GGUF crashed `llama-server` on CPU**, so f16 is only an intermediate step.
 - **Gradio Spaces now cost money**, which led to the browser version.
+- **GRPO did not reduce made-up column names**, its main target. It raised Spider validation from 66.0% to 68.4% through other error types.
 - **The type-aware Spider transpile rescued nothing for type reasons**: the examples credited to it were ties that happened to match. Making the build reproducible exposed this.
 
 ## 11. Tools at a glance
