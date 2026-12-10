@@ -36,6 +36,7 @@ class Check:
 CHECKS = [
     Check("model_cards/duckdb-text2sql-qwen3.5-0.8b-gguf.md", "bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf"),
     Check("model_cards/duckdb-text2sql-qwen3.5-0.8b-lora.md", "bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora"),
+    Check("model_cards/duckdb-text2sql-qwen3.5-0.8b-grpo.md", "bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo"),
     Check("dataset_cards/spider-duckdb.md", "datasets/bhargavis/spider-duckdb", template=True),
     Check("dataset_cards/duckdb-text2sql-synth.md", "datasets/bhargavis/duckdb-text2sql-synth", template=True),
     *[Check(f"web/{f}", "spaces/bhargavis/duckdb-text2sql", f) for f in ("README.md", "index.html", "app.js", "lib.js")],
