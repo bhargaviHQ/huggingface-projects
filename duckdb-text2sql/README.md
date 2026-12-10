@@ -4,11 +4,11 @@
 
 Small, **execution-verified** text-to-SQL models for [DuckDB](https://duckdb.org): ask a question in English, get DuckDB SQL that actually runs and returns the right answer, locally.
 
-**Release:** v1.0, with run 2 as the model; see [CHANGELOG.md](CHANGELOG.md). **Try it:** [the demo runs in your browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) (no server; the model downloads once, 812 MB). **Why it is built this way:** [DESIGN.md](DESIGN.md) explains the decisions, the alternatives and what did not work.
+**Release:** v1.1 adds the GRPO adapter ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo)); the GGUF and the demo still run run 2. See [CHANGELOG.md](CHANGELOG.md). **Try it:** [the demo runs in your browser](https://huggingface.co/spaces/bhargavis/duckdb-text2sql) (no server; the model downloads once, 812 MB). **Why it is built this way:** [DESIGN.md](DESIGN.md) explains the decisions, the alternatives and what did not work.
 
 ## Status
 
-Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) has two LoRA runs; the second raises execution accuracy on unseen Spider databases from 33% to 67% and on hand-written questions from 30% to 60%, and gets 6 of 13 hard questions right (the base model gets 2); see [Fine-tuning results](#fine-tuning-results). Phase 3 (reinforcement learning) is built and smoke-tested but the full run has not been done, so v1.0 ships run 2; see [Reinforcement learning](#reinforcement-learning-paused). The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
+Phases 0 and 1 are done: a baseline evaluation and two execution-verified training sets. Phase 2 (fine-tuning) has two LoRA runs; the second raises execution accuracy on unseen Spider databases from 33% to 67% and on hand-written questions from 30% to 60%, and gets 6 of 13 hard questions right (the base model gets 2); see [Fine-tuning results](#fine-tuning-results). Phase 3 (reinforcement learning) has one GRPO run on top of run 2: Spider validation goes from 66.0% to 68.4% (48 questions gained, 27 lost), the other sets are flat, and wrong column names are not reduced. The adapter is published in v1.1; the GGUF and the browser demo still use run 2. See [Reinforcement learning](#reinforcement-learning). The plan, next steps and known limitations are in [ROADMAP.md](ROADMAP.md).
 
 | Phase | What | Status |
 |---|---|---|
@@ -175,7 +175,7 @@ As a check, re-scoring every prediction from the first fine-tuning run with the 
 uv run --with huggingface_hub python -m text2sql.reward results/sft_<run_id>_predictions.jsonl --data-revision v1
 ```
 
-### Reinforcement learning (paused)
+### Reinforcement learning
 
 `src/text2sql/grpo.py` continues training the run 2 adapter with GRPO (TRL's `GRPOTrainer`) and this reward. For each question it samples 8 answers and moves the model towards the ones that scored above the group's average, so a question where all 8 answers score the same teaches nothing. Run 2 was trained on these same questions and probably answers most of them right every time, so a first job scans 1,000 training questions and keeps those with mixed results; the second job trains on them and scores run 2 and the new adapter on the same evaluation sets. Both run on a Kaggle T4 from [`notebooks/kaggle_grpo.ipynb`](notebooks/kaggle_grpo.ipynb). The model tests check, on a tiny Qwen3.5, that GRPO updates only the LoRA weights and that the reward receives each question's database and reference SQL:
 
@@ -184,7 +184,22 @@ uv run --with torch==2.11.0 --with transformers==5.23.0 --with peft==0.21.3 --wi
     pytest tests/test_grpo_model.py
 ```
 
-Status: the scan ran (553 of 1,000 questions have mixed results; run 2 gets at least one of 8 samples right for 946 of them but all 8 for only 393), and a 6-step smoke test on Kaggle updated every LoRA tensor. The full training run has not completed, because the Kaggle session stayed queued for a GPU, so it is left for after v1.0. [DESIGN.md](DESIGN.md#status-built-and-tested-full-run-not-finished) has the details.
+The scan ran first: 553 of 1,000 questions have mixed results (run 2 gets at least one of 8 samples right for 946 of them but all 8 for only 393). The training job then ran on those 553 questions on a Kaggle T4 (138 steps, 4 questions and 32 samples per step, learning rate 1e-5, no KL penalty, 74 minutes). 131 steps had finite fp16 gradients, all 300 LoRA tensors changed, and the mean reward per step rose from 0.68 in the first quarter of training to 0.77 in the last.
+
+Run 2 and the GRPO adapter were scored in the same session on the same questions, with `python -m text2sql.report`:
+
+| Evaluation set | Questions | Run 2 | GRPO | Gained | Lost |
+|---|---|---|---|---|---|
+| Hand-written, 4 DuckDB databases | 50 | 60.0% | 60.0% | 0 | 0 |
+| DuckDB-specific validation v2 | 220 | 85.5% | 85.9% | 5 | 4 |
+| Spider-DuckDB validation v2, unseen databases | 895 | 66.0% | 68.4% | 48 | 27 |
+
+- On Spider validation the gain is unlikely to be noise: an exact McNemar test on the 75 questions that changed gives p = 0.02. For comparison, run 1 against run 2 was 63 gained and 61 lost. It is still one seed.
+- It did not fix what it was aimed at. Wrong column names (DuckDB binder errors) went from 92 to 91. The gain came from fewer other execution errors (47 to 36, mostly references to unknown tables and failed type conversions) and fewer wrong results (165 to 156).
+- The hand-written and DuckDB-specific sets did not move.
+- Run 2 scores 66.0% here and 66.5% in its own evaluation (4 questions apart), from batched generation in a different session; the comparison above uses the same session for both.
+
+The adapter is published as [bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo), with its results files; the GGUF and the browser demo still use run 2. More in [DESIGN.md](DESIGN.md#result-of-the-first-run).
 
 ## Quickstart
 
