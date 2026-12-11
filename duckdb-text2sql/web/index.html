@@ -85,6 +85,9 @@
         <input type="file" id="files" multiple accept=".csv,.tsv,.txt,.parquet,.json,.jsonl,.ndjson">
         <p class="muted small" id="files-status" style="margin-top:6px">CSV, Parquet or JSON, one table per file.
           The files are read by DuckDB in this page and never uploaded anywhere.</p>
+        <label class="small" id="prune-row" hidden><input type="checkbox" id="prune" checked>
+          Give the model only the 5 tables that best match the question (word match on table and column names,
+          plus the tables they link to through key columns)</label>
       </div>
     </div>
     <div>
@@ -102,6 +105,7 @@
   <div class="panel" id="result-panel" hidden>
     <label for="sql">Generated SQL</label>
     <textarea id="sql" class="code" spellcheck="false" rows="3"></textarea>
+    <p class="muted small" id="picked" hidden></p>
     <div class="row" style="margin-top:8px">
       <button id="rerun" class="secondary">Run this SQL</button>
       <span class="muted small">You can fix the query and run it again.</span>
