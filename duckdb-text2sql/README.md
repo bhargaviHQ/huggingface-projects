@@ -159,7 +159,9 @@ uv run python -m text2sql.web_demo web/data
 uv run python scripts/serve_web.py   # then open http://localhost:8000
 ```
 
-The page's pure helpers (SQL extraction, result formatting, table names and the prompt for uploaded files) are in `web/lib.js` and tested with Node (22 or newer), also in CI:
+With more than 5 uploaded tables, the page by default gives the model only the 5 that best match the question, and shows which ones it used. `web/retrieve.js` ranks the tables with BM25 over table and column names and moves up the tables the top ones refer to through key columns: the best method without a model download from [schema-retrieval](../schema-retrieval/), where these 5 tables include every table the reference SQL needs for 93% of Spider validation questions on 40-table schemas. It is a port of that project's Python code, and a test checks that it ranks 60 of those questions exactly as the Python does (`tests/fixtures/retrieve_bm25.json`, written by `python -m schema_retrieval.js_fixture`). A checkbox turns it off.
+
+The page's pure helpers (SQL extraction, result formatting, table names, the prompt for uploaded files and the table ranking) are in `web/lib.js` and `web/retrieve.js` and tested with Node (22 or newer), also in CI:
 
 ```bash
 node --test 'web/*.test.js'
