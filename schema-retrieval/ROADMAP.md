@@ -30,7 +30,16 @@ Goal: a retriever that picks the tables and columns a question needs from a wide
 - [x] Full run on a Kaggle T4 (94 seconds): complete@5 on `wide10` from 96.0% to 98.1%, no loss on Spider's own databases
 - [x] Publish the model with a card as `bhargavis/schema-retrieval-bge-small`
 
-## Step 4: retrieval plus text-to-SQL
+## Step 4: retrieval plus text-to-SQL (done)
 
-- [ ] Execution accuracy of the duckdb-text2sql model on wide schemas: full schema against retrieved tables
-- [ ] Optional schema pruning for large uploads in the browser demo
+- [x] Execution accuracy of the duckdb-text2sql model on wide schemas: own, full, three retrievers' top 5 and gold tables in one run (`sql_eval.py`, `notebooks/kaggle_text2sql.ipynb`): full 54.0%, BM25 + joins 61.5%, fine-tuned + joins 62.7%, own schema 66.5%
+- [x] BM25 with join expansion ported to JavaScript, checked against the Python ranking on 60 questions (`js_fixture.py`, duckdb-text2sql `web/retrieve.js`)
+- [x] Schema pruning for uploads of more than 5 tables in the browser demo, on by default, with a checkbox to turn it off
+- [x] Results tables generated from the summary (`report.py`)
+
+## Later
+
+- [ ] Smaller or adaptive k (score threshold) to cut distractor tables in the prompt
+- [ ] Train the SQL model with distractor tables in its prompts
+- [ ] Column retrieval good enough to prune columns as well as tables
+- [ ] Paraphrased questions or renamed schemas, to test the lexical methods on less friendly input
