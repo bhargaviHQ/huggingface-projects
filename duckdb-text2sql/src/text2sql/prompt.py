@@ -11,8 +11,11 @@ SYSTEM = (
 )
 
 
-def user_prompt(schema: str, question: str) -> str:
-    return f"Schema:\n{schema}\n\nQuestion: {question}"
+def user_prompt(schema: str, question: str, evidence: str = "") -> str:
+    """evidence is an optional hint (BIRD's `evidence` field); without one the prompt is unchanged,
+    so models trained before hints existed see the same text."""
+    hint = f"Hint: {evidence.strip()}\n\n" if evidence and evidence.strip() else ""
+    return f"Schema:\n{schema}\n\n{hint}Question: {question}"
 
 
 _FENCE = re.compile(r"```(?:sql|duckdb)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE)

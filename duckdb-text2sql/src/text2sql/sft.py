@@ -74,18 +74,19 @@ class Config:
 
 
 # --------------------------------------------------------------------------- prompt and tokens
-def messages(schema: str, question: str) -> list[dict]:
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user_prompt(schema, question)}]
+def messages(schema: str, question: str, evidence: str = "") -> list[dict]:
+    return [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": user_prompt(schema, question, evidence)}]
 
 
 def target_text(sql: str) -> str:
     return f"```sql\n{sql}\n```"
 
 
-def prompt_text(tok, schema: str, question: str) -> str:
+def prompt_text(tok, schema: str, question: str, evidence: str = "") -> str:
     # same chat template as at inference; enable_thinking=False adds the empty <think></think> block
-    return tok.apply_chat_template(messages(schema, question), tokenize=False, add_generation_prompt=True,
-                                   enable_thinking=False)
+    return tok.apply_chat_template(messages(schema, question, evidence), tokenize=False,
+                                   add_generation_prompt=True, enable_thinking=False)
 
 
 def encode(tok, schema: str, question: str, sql: str, max_len: int) -> dict | None:
@@ -329,13 +330,13 @@ def batching_is_safe(model, tok, prompts: list[str], max_new_tokens: int) -> boo
 
 
 def evaluate_model(model, tok, sets: dict[str, list[dict]], cfg: Config, label: str, log=print) -> dict:
-    all_prompts = [prompt_text(tok, ex["schema"], ex["question"]) for exs in sets.values() for ex in exs]
+    all_prompts = [_prompt(tok, ex) for exs in sets.values() for ex in exs]
     bs = cfg.eval_batch_size if batching_is_safe(model, tok, all_prompts, 64) else 1
     log(f"[{label}] eval batch size {bs}")
     summary, records = {}, []
     for name, exs in sets.items():
         t0 = time.time()
-        raw = generate(model, tok, [prompt_text(tok, ex["schema"], ex["question"]) for ex in exs], bs,
+        raw = generate(model, tok, [_prompt(tok, ex) for ex in exs], bs,
                        cfg.max_new_tokens)
         recs = []
         for ex, text in zip(exs, raw):
