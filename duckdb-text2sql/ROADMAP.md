@@ -84,6 +84,16 @@ Everything is built and tested, but the full training run did not complete (the 
 - [x] Design notes: decisions, alternatives and what did not work ([DESIGN.md](DESIGN.md))
 - [x] Write-up of the GRPO results (README, DESIGN.md)
 
+### Harder evaluation: BIRD-DuckDB (in progress)
+
+Spider questions are short and its databases small; BIRD has real databases, wide tables and questions that need a hint. It is the second benchmark of the planned pass@k study (does GRPO teach new queries or only sharpen ones the model could already write).
+
+- [x] BIRD dev converted to DuckDB and verified by execution: 1,389 of 1,534 kept (`bird.py`)
+- [x] Evaluation with and without BIRD's hint, per difficulty (`bird_eval.py`, Kaggle notebook)
+- [ ] Publish as `bhargavis/bird-duckdb`, tag `v1`
+- [ ] Greedy scores for the base model, run 2 and the GRPO adapter
+- [ ] Recover the text-to-number arithmetic cases (most of the 64 DuckDB errors) with a type-aware rewrite
+
 ## Known limitations
 
 These affect how the results should be read.
@@ -108,3 +118,4 @@ These affect how the results should be read.
 | 2026-12-04 | GRPO scan: 553 of 1,000 training questions have mixed results; run 2 exported to GGUF, `Q8_0` matches the GPU score on CPU |
 | 2026-12-07 | v1.0 released with run 2; full GRPO run: Spider validation 66.0% to 68.4%, other sets flat |
 | 2026-12-10 | v1.1: GRPO adapter published |
+| 2026-12-12 | BIRD dev converted to DuckDB: 1,389 of 1,534 questions verified |
