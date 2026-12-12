@@ -1,13 +1,15 @@
 """Text-to-SQL accuracy on wide schemas, with and without retrieval.
 
-    python -m schema_retrieval.sql_eval --set wide10_validation --k 5 --retrievers bm25+joins minilm+joins
+    python -m schema_retrieval.sql_eval --set wide10_validation --k 5 --retrievers bm25+joins minilm+joins \
+        --model-path bhargavis/schema-retrieval-bge-small
 
 The duckdb-text2sql model (run 2, the one the browser demo runs) answers every question of a wide set
 several times, with a different schema in its prompt each time:
 
 - own: the question's own Spider database, as in its training and in duckdb-text2sql's results
 - full: the whole wide schema (40 tables or so for wide10)
-- <retriever>@k: the k tables a retriever ranks first, taken from the wide schema
+- <retriever>@k: the k tables a retriever ranks first, taken from the wide schema; `--model-path` adds a
+  fine-tuned embedding model (with join expansion) as one more retriever
 - gold: only the tables the reference SQL uses; an upper bound for any retriever
 
 The SQL always runs on the question's own database, so a query that uses a table from another
@@ -107,18 +109,24 @@ def by_complete(records: list[dict], wide: list[Example], k: int) -> dict[str, d
             for c, d in out.items()}
 
 
-def rank(names: list[str], wide: list[Example]) -> dict[str, dict[str, list[str]]]:
-    """Table rankings for each question from retrievers named as in the evaluation CLI ('bm25', 'minilm+joins')."""
+def rank(names: list[str], wide: list[Example], model_path: str | None = None,
+         model_name: str = "bge-small-tables") -> dict[str, dict[str, list[str]]]:
+    """Table rankings for each question from retrievers named as in the evaluation CLI ('bm25', 'minilm+joins'),
+    plus a fine-tuned embedding model with join expansion if `model_path` is given."""
+    from .embed import EmbeddingRetriever
     from .evaluate import RETRIEVERS
     from .expand import Expanded
 
-    out = {}
-    schemas: dict[str, Schema] = {}
+    retrievers = {}
     for name in names:
         base, _, joins = name.partition("+")
         retriever = RETRIEVERS[base]()
-        if joins:
-            retriever = Expanded(retriever)
+        retrievers[name] = Expanded(retriever) if joins else retriever
+    if model_path:
+        retrievers[f"{model_name}+joins"] = Expanded(EmbeddingRetriever(model_name, path=model_path))
+    out = {}
+    schemas: dict[str, Schema] = {}
+    for name, retriever in retrievers.items():
         out[name] = {e.id: retriever.rank_tables(e.question, schemas.get(e.schema)
                                                  or schemas.setdefault(e.schema, Schema.from_ddl(e.schema)))
                      for e in wide}
@@ -129,6 +137,8 @@ def main(argv: list[str] | None = None) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", default="wide10_validation", help="a wide set in data/eval/, without .jsonl")
     ap.add_argument("--retrievers", nargs="+", default=["bm25+joins", "minilm+joins"])
+    ap.add_argument("--model-path", help="a fine-tuned embedding model (folder or Hub repository) to add")
+    ap.add_argument("--name", default="bge-small-tables", help="name for the --model-path model in results")
     ap.add_argument("--k", type=int, default=5, help="tables kept from each ranking")
     ap.add_argument("--adapter", default=ADAPTER, help="duckdb-text2sql LoRA adapter, repo@revision")
     ap.add_argument("--limit", type=int, help="only the first N questions (smoke test)")
@@ -141,7 +151,7 @@ def main(argv: list[str] | None = None) -> dict:
 
     wide = read_jsonl(args.data_dir / "eval" / f"{args.set}.jsonl")[: args.limit]
     own = {e.id: e for e in read_jsonl(args.data_dir / "eval" / "spider_validation.jsonl")}
-    rankings = rank(args.retrievers, wide)
+    rankings = rank(args.retrievers, wide, args.model_path, args.name)
     spider = sft.spider_files()
     rows = {r[0]: {"db_id": r[1], "sql": r[2], "ordered": r[3]} for r in duckdb.sql(
         f"SELECT id, db_id, sql, ordered FROM read_parquet('{spider['validation']}')").fetchall()}
