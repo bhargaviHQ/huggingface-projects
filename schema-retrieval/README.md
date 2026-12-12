@@ -20,7 +20,7 @@ The plan and progress are in [ROADMAP.md](ROADMAP.md).
 |---|---|---|
 | 1 | Evaluation set and metrics | Done |
 | 2 | Baselines: keyword matching, BM25, small embedding models | Done |
-| 3 | Join expansion; fine-tuned retriever | In progress |
+| 3 | Join expansion; fine-tuned retriever | Done |
 | 4 | Retrieval plus text-to-SQL on wide schemas, and in the browser demo | Planned |
 
 ## Evaluation set
@@ -151,6 +151,26 @@ Most tables that every baseline misses are parents reached through a key: "names
 
 It helps on wide schemas, most at k = 3 (MiniLM on `wide10`: 88.7% to 93.6%), and costs a little on Spider's own small databases, where the added tables take slots from other gold tables. Details in [DESIGN.md](DESIGN.md#join-expansion).
 
+## Fine-tuned retriever
+
+[bhargavis/schema-retrieval-bge-small](https://huggingface.co/bhargavis/schema-retrieval-bge-small) is bge-small trained for one epoch on 28,393 triplets from Spider's training split, with hard negatives from merged training databases (444 steps, 94 seconds on a Kaggle T4; [`notebooks/kaggle_finetune.ipynb`](notebooks/kaggle_finetune.ipynb)). The untuned model, scored in the same Kaggle session, gives exactly the laptop's numbers above. Table metrics on the same questions, with an exact McNemar test:
+
+| Set | Metric | bge-small | fine-tuned | Gained / lost | p |
+|---|---|---|---|---|---|
+| `spider_validation` | complete@3 | 96.4% | 97.1% | 6 / 0 | 0.03 |
+| `spider_validation` | complete@5 | 99.4% | 99.7% | 2 / 0 | 0.5 |
+| `wide5_validation` | complete@3 | 92.4% | 94.2% | 21 / 5 | 0.003 |
+| `wide5_validation` | complete@5 | 97.0% | 99.0% | 20 / 2 | < 0.001 |
+| `wide10_validation` | complete@3 | 89.6% | 92.6% | 33 / 6 | < 0.001 |
+| `wide10_validation` | complete@5 | 96.0% | 98.1% | 25 / 6 | < 0.001 |
+| `wide10_validation`, both +joins | complete@3 | 91.5% | 94.5% | 39 / 12 | < 0.001 |
+| `wide10_validation`, both +joins | complete@5 | 96.4% | 98.3% | 21 / 4 | < 0.001 |
+
+- The gain is in joins: on `wide10`, complete@5 for questions that need 2 tables goes from 93.9% to 98.2%, and for 3 or more from 75.4% to 83.6%. Single-table questions were already at 99.8%.
+- Unlike join expansion, it costs nothing on Spider's own databases.
+- With join expansion it is the best retriever here: 98.3% complete@5 on `wide10`, against 97.7% for MiniLM + joins and 93.0% for BM25 + joins. The lead over MiniLM + joins is not significant (13 gained, 7 lost, p = 0.26); the lead over BM25 + joins is (50 gained, 2 lost).
+- Columns are unchanged (complete@20 on `wide10`: 94.9% to 95.0%); training is on tables only.
+
 ## Quickstart
 
 ```bash
@@ -172,7 +192,7 @@ uv run --group embed python -m schema_retrieval.evaluate --retriever bge-small -
 uv run --group embed python -m schema_retrieval.evaluate --retriever bge-small --joins --set wide10_validation
 ```
 
-Fine-tuning builds training triplets from Spider's training split and trains bge-small on them. The full run is for a GPU ([`notebooks/kaggle_finetune.ipynb`](notebooks/kaggle_finetune.ipynb) on a free Kaggle T4); on a laptop CPU it takes about 17 s per step of 64 triplets, so `--max-rows` trains on a slice. The first 2,048 triplets (32 steps, 7 minutes on CPU) already raise bge-small's complete@3 on `wide10_validation` from 89.6% to 91.1%; see [DESIGN.md](DESIGN.md#fine-tuning).
+Fine-tuning builds training triplets from Spider's training split and trains bge-small on them. The full run is for a GPU ([`notebooks/kaggle_finetune.ipynb`](notebooks/kaggle_finetune.ipynb) on a free Kaggle T4, 94 seconds); on a laptop CPU it takes about 17 s per step of 64 triplets, so `--max-rows` trains on a slice. The published model scores with `--model-path bhargavis/schema-retrieval-bge-small`; see [Fine-tuned retriever](#fine-tuned-retriever) and [DESIGN.md](DESIGN.md#fine-tuning).
 
 ```bash
 uv run python -m schema_retrieval.pairs                     # data/train/triplets_wide10.jsonl

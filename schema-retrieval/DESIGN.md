@@ -92,9 +92,15 @@ The full set is 444 steps. On this laptop's CPU a step takes about 17 seconds, s
 
 On Spider's own databases it is flat, as expected when there are few distractors. Column metrics did not change (complete@20 on `wide10`: 94.9% to 95.1%); training is on tables only.
 
+The full run (444 steps, 94 seconds on a Kaggle T4) goes further: complete@5 on `wide10` from 96.0% to 98.1% (25 gained, 6 lost) and on `wide5` from 97.0% to 99.0%, with no loss on Spider's own databases. The table is in the [README](README.md#fine-tuned-retriever). Most of the gain is on questions that need several tables (3 or more on `wide10`: 75.4% to 83.6%), which is where look-alike tables from other databases took the slots. Training loss fell from 2.21 at step 10 to 0.25 at the last logged step.
+
+The untuned model, scored on the T4 in the same session, gives the same results as on the laptop's CPU to the last digit, so the comparison is not mixing hardware effects with training effects.
+
+With join expansion the fine-tuned model is ahead of MiniLM with join expansion (98.3% against 97.7% complete@5 on `wide10`), but by too little to tell apart on 895 questions (13 gained, 7 lost, p = 0.26). The case for it is that it gets there without join expansion's cost on small schemas, and that the gap at k = 3 is larger without expansion (92.6% against 88.7%).
+
 ## What this means for the next steps
 
 - **Join expansion.** Done; see [Join expansion](#join-expansion).
-- **Fine-tuning (Step 3).** Built, with a CPU check; see [Fine-tuning](#fine-tuning). The full run is on Kaggle.
+- **Fine-tuning (Step 3).** Done; see [Fine-tuning](#fine-tuning). The model is published as `bhargavis/schema-retrieval-bge-small`.
 - **Columns.** Column retrieval is much weaker than table retrieval for every method (BM25 needs a median of 9 columns to cover a question, the embedding models 4). If the SQL model gets whole tables, this matters less. If it gets only columns, column retrieval needs its own work.
 - **A less friendly test.** The Spider questions overstate lexical methods. Paraphrased questions that avoid schema words, or a schema with renamed tables, would show how much of the embedding models' lead is real.
