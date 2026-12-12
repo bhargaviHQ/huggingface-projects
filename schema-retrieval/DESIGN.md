@@ -98,9 +98,38 @@ The untuned model, scored on the T4 in the same session, gives the same results 
 
 With join expansion the fine-tuned model is ahead of MiniLM with join expansion (98.3% against 97.7% complete@5 on `wide10`), but by too little to tell apart on 895 questions (13 gained, 7 lost, p = 0.26). The case for it is that it gets there without join expansion's cost on small schemas, and that the gap at k = 3 is larger without expansion (92.6% against 88.7%).
 
+## Text-to-SQL on wide schemas
+
+The retrieval metrics assume that a complete top 5 is good enough and an incomplete one is not. `sql_eval.py` checks that with the duckdb-text2sql model itself: run 2 of the LoRA adapter, the model the browser demo runs, at the revision pinned in the code. Each `wide10_validation` question is asked with six different schemas in the prompt (own database, the full merged schema, three retrievers' top 5 with join expansion, and the gold tables), and the SQL always runs on the question's own database.
+
+Choices that keep the comparison fair:
+
+- **One model, one session.** All six conditions are generated in one Kaggle run with greedy decoding, so differences are from the prompt alone. McNemar tests compare conditions question by question.
+- **Tables in schema order.** The retrieved tables are written in the same alphabetical order as the full schema, so the model cannot learn anything from the retriever's ranking, and the only difference between `full` and a retriever is which tables are left out.
+- **Whole tables, not columns.** Column retrieval is weaker (see [Baselines](#baselines)), and a table without the column the query needs fails the same way a missing table does. Pruning works on tables only.
+- **SQL runs on the own database.** A query that uses a table from another database in the group fails with a catalog error. That is the failure being measured: in a real warehouse those tables would exist and the query would silently read the wrong one.
+- **k = 5**, as in the retrieval results and the demo. No other k was run, to keep the run to one GPU session; k is the obvious next thing to vary.
+
+The results are in the [README](README.md#text-to-sql-on-wide-schemas). What they show:
+
+**Width alone hurts, well before the context runs out.** The full schema is 1,340 prompt tokens, far below the model's limit, and accuracy still drops from 66.5% to 54.0%. The extra errors are mostly tables that do not exist in the question's database (97 against 5): with `singer` and `singers` both in the prompt, the 0.8B model takes the wrong one. Pruning is therefore worth doing whenever there are distractors, not only when the schema is too long to fit.
+
+**Retrieval recovers most of the loss, and the retriever matters little.** BM25, MiniLM and the fine-tuned model, all with join expansion, give 61.5%, 62.1% and 62.7%, and no pair is significantly different (p from 0.25 to 0.62). The fine-tuned model's retrieval lead over BM25 is significant (880 against 832 questions complete), but it does not carry through: on the 63 questions BM25 leaves incomplete, the SQL model gets only 19% right even with its own schema, so recovering those tables rarely turns into a right answer. The bottleneck has moved from retrieval to the SQL model.
+
+**The remaining gap is distractors inside the top 5.** On BM25's complete questions, accuracy is 65.7% with the top 5 and 70.1% with the own schema. A question needs 1.5 tables on average, so 3 or 4 of the 5 are from other databases, chosen because they look like the right ones. They still cause 65 catalog errors. Two ways to close this gap: a smaller or adaptive k (keep tables above a score threshold), or a SQL model trained with distractor tables in its prompts.
+
+**Fewer tables helps even on small schemas.** The gold tables alone give 70.6%, above the own schema's 66.5% (55 gained, 18 lost, p < 0.001). Spider databases have 4 tables on average, so even they contain distractors for a 0.8B model.
+
+### The browser demo
+
+The demo uses BM25 with join expansion (`web/retrieve.js`, a port of the Python code checked against it on 60 questions), since it needs no model download and is as good as the embedding models for SQL accuracy here. The open question was the default: prune always, or only when the schema is too long for the context. The results settle it for pruning by default: the full 40-table schema fits the context and still loses to BM25's top 5 by 7.5 points (111 gained, 44 lost). The demo keeps its rule: with more than 5 uploaded tables it sends the 5 best-matching ones, the checkbox is on by default, and the page shows which tables it used so a user can switch pruning off when a needed table was dropped. With 5 tables or fewer nothing changes. Between 6 and about 40 tables nothing was measured; the gold-table result suggests pruning still helps there.
+
 ## What this means for the next steps
 
 - **Join expansion.** Done; see [Join expansion](#join-expansion).
 - **Fine-tuning (Step 3).** Done; see [Fine-tuning](#fine-tuning). The model is published as `bhargavis/schema-retrieval-bge-small`.
+- **Text-to-SQL (Step 4).** Done; see [Text-to-SQL on wide schemas](#text-to-sql-on-wide-schemas). Pruning is on by default in the demo.
+- **The SQL model, not the retriever.** With retrieval complete for 93 to 98% of questions, the gap to the gold tables (62% against 71%) is mostly distractors in the top 5 and questions the model fails anyway. Training the SQL model with distractor tables in its prompts, or with RL on such prompts, is a more direct fix than a better retriever.
+- **k.** Only k = 5 was run. A smaller k, or a score threshold, would cut distractors at the cost of some recall.
 - **Columns.** Column retrieval is much weaker than table retrieval for every method (BM25 needs a median of 9 columns to cover a question, the embedding models 4). If the SQL model gets whole tables, this matters less. If it gets only columns, column retrieval needs its own work.
 - **A less friendly test.** The Spider questions overstate lexical methods. Paraphrased questions that avoid schema words, or a schema with renamed tables, would show how much of the embedding models' lead is real.
