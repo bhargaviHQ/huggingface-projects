@@ -3,6 +3,7 @@
 Run after the pipeline that produces the dataset (`python -m text2sql.spider` or `python -m text2sql.synth`):
     python -m text2sql.hub spider      # -> data/hf/spider-duckdb
     python -m text2sql.hub synth       # -> data/hf/duckdb-text2sql-synth
+    python -m text2sql.hub bird        # -> data/hf/bird-duckdb (after python -m text2sql.bird)
 Then upload (requires `hf auth login`):
     hf upload <user>/<name> data/hf/<name> --repo-type dataset
 """
@@ -15,7 +16,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
-from . import spider, synth
+from . import bird, spider, synth
 
 ROOT = Path(__file__).resolve().parents[2]
 CARDS = ROOT / "dataset_cards"
@@ -23,11 +24,12 @@ HF_ROOT = ROOT / "data" / "hf"
 SPLITS = ("train", "validation")
 
 
-def _assemble(src: Path, dst: Path, card: str, extra_files: tuple[str, ...] = ()) -> Path:
+def _assemble(src: Path, dst: Path, card: str, extra_files: tuple[str, ...] = (),
+              splits: tuple[str, ...] = SPLITS) -> Path:
     if dst.exists():
         shutil.rmtree(dst)
     (dst / "data").mkdir(parents=True)
-    for split in SPLITS:
+    for split in splits:
         shutil.copy(src / f"{split}.parquet", dst / "data" / f"{split}.parquet")
     with zipfile.ZipFile(dst / "databases.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for db in sorted((src / "databases").glob("*.duckdb")):
@@ -110,7 +112,37 @@ def synth_feature_table(report: dict) -> str:
     return _table("Feature", [(f"`{f}`", tr.get(f, 0), va.get(f, 0)) for f in feats])
 
 
-BUILDERS = {"spider": build, "synth": build_synth}
+def build_bird(src: Path = bird.OUT, dst: Path = HF_ROOT / "bird-duckdb") -> Path:
+    """BIRD dev converted to DuckDB (one split, `validation`)."""
+    report = json.loads((src / "report.json").read_text())
+    card = (CARDS / "bird-duckdb.md").read_text()
+    r = report[bird.SPLIT]
+    card = card.replace("{validation_total}", f"{r['total']:,}")
+    card = card.replace("{validation_verified}", f"{r['status'].get('verified', 0):,}")
+    card = card.replace("{stats_table}", bird_stats_table(report))
+    return _assemble(src, dst, card, splits=(bird.SPLIT,))
+
+
+def bird_stats_table(report: dict) -> str:
+    """Markdown tables of BIRD pipeline outcomes, overall and per difficulty, from report.json."""
+    r = report[bird.SPLIT]
+    status = [("BIRD dev examples", r["total"]), ("Kept (verified)", r["status"].get("verified", 0))]
+    status += [(f"Rejected: {label}", r["status"].get(key, 0)) for key, label in (
+        ("tie", "tie at a LIMIT"), ("mismatch", "result mismatch"), ("empty_result", "empty result"),
+        ("duckdb_error", "DuckDB error"), ("sqlite_error", "SQLite error"),
+        ("transpile_error", "transpile error"), ("duplicate", "duplicate question"))]
+    lines = ["| | examples |", "|---|---|"] + [f"| {k} | {v:,} |" for k, v in status]
+    lines += ["", "| Difficulty | BIRD dev | kept |", "|---|---|---|"]
+    for d in ("simple", "moderate", "challenging"):
+        lines.append(f"| {d} | {r['total_by_difficulty'].get(d, 0):,} | "
+                     f"{r['verified_by_difficulty'].get(d, 0):,} |")
+    lines += ["", "| Rewrite applied (kept examples) | examples |", "|---|---|"]
+    lines += [f"| `{k}` | {r['verified_with_rewrite'].get(k, 0):,} |"
+              for k in ("double_quoted_string", "bare_group_by_column", "like_to_ilike", "readable_aliases")]
+    return "\n".join(lines)
+
+
+BUILDERS = {"spider": build, "synth": build_synth, "bird": build_bird}
 
 
 if __name__ == "__main__":

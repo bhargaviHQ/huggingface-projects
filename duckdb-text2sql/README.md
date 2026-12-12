@@ -55,6 +55,31 @@ uv run python -m text2sql.hub spider   # assembles data/hf/spider-duckdb/ for th
 
 The mirrored `spider_data.zip` was checked against the official Spider questions ([xlangai/spider](https://huggingface.co/datasets/xlangai/spider)): all 7,000 train and 1,034 dev rows are identical.
 
+## Evaluation data: BIRD-DuckDB
+
+`src/text2sql/bird.py` converts the [BIRD](https://bird-bench.github.io/) dev set the same way, as a harder evaluation set: real databases with many columns, and each question has an annotator's hint (`evidence`) that maps its terms to columns or formulas. Only the dev split is used (BIRD's test set is hidden), and nothing from BIRD is used for training. Card: [`dataset_cards/bird-duckdb.md`](dataset_cards/bird-duckdb.md).
+
+| | dev |
+|---|---|
+| BIRD examples (simple / moderate / challenging) | 1,534 (925 / 464 / 145) |
+| Kept, verified by execution | 1,389 (861 / 406 / 122) |
+| Rejected: DuckDB error | 64 |
+| Rejected: tie at a LIMIT | 48 |
+| Rejected: result mismatch | 31 |
+| Rejected: SQLite timeout | 2 |
+
+Most DuckDB errors come from SQLite turning text into numbers implicitly, for example `strftime('%Y', a) - strftime('%Y', b)` for an age; 30 of the 64 are in `thrombosis_prediction`, which has 163 questions. Most mismatches are ties or NULL ordering at an `ORDER BY ... LIMIT`, where the gold answer is ambiguous. The databases are large (1.4 GB of SQLite), so types are inferred with SQL and rows copied in batches.
+
+```bash
+mkdir -p data/raw/bird && cd data/raw/bird
+curl -LO https://bird-bench.oss-cn-beijing.aliyuncs.com/dev.zip   # 346 MB, CC BY-SA 4.0
+unzip -q dev.zip && cd dev_20240627 && unzip -q dev_databases.zip && rm dev_databases.zip && cd ../../../..
+uv run python -m text2sql.bird   # about 27 minutes; writes data/processed/bird_duckdb/
+uv run python -m text2sql.hub bird
+```
+
+`src/text2sql/bird_eval.py` (Kaggle: `notebooks/kaggle_bird_eval.ipynb`) scores the base model and any adapters greedily on every question twice, without and with the hint, with accuracy per difficulty.
+
 ## Training data: DuckDB-specific examples
 
 Spider never uses DuckDB features, and that is where the small models in the baseline failed most (8% and 17% on the `web` database, which has `LIST` columns). `src/text2sql/synth.py` generates examples that need those features, over four new databases built by `src/text2sql/synth_dbs.py`: music streaming, recipes, IoT sensors and code repositories. None of them is an evaluation database, so the evaluation stays held out.
