@@ -32,3 +32,29 @@ def test_joins_rows_follow_their_base():
     rs = [result("wide10_validation", n, 50.0) for n in names]
     rows = [ln.split(" | ")[1] for ln in report.main_table(rs).splitlines()[2:]]
     assert rows == ["random", "bm25", "bm25+joins", "minilm", "minilm+joins", "zeta"]
+
+
+def sql_summary():
+    cond = lambda acc, g, l, p, tok: {"n": 10, "accuracy": acc, "gained_vs_full": g, "lost_vs_full": l,
+                                      "p": p, "prompt_tokens": tok, "seconds": 1}
+    return {"set": "wide10_validation", "k": 5, "questions": 10,
+            "conditions": {"own": cond(70.0, 3, 0, 0.25, 214), "full": cond(40.0, 0, 0, 1.0, 1340),
+                           "bm25+joins@5": cond(60.0, 2, 0, 0.0, 230)},
+            "retrieval_complete": {"bm25+joins@5": {"complete": {"n": 8, "accuracy": 75.0},
+                                                    "incomplete": {"n": 2, "accuracy": 0.0}},
+                                   "minilm+joins@5": {"complete": {"n": 10, "accuracy": 60.0}}}}
+
+
+def test_sql_table():
+    lines = report.sql_table(sql_summary()).splitlines()
+    assert lines[0] == "| Schema in the prompt | Accuracy | Gained / lost vs full | p | Prompt tokens (mean) |"
+    assert lines[2] == "| own | 70.0% | 3 / 0 | 0.25 | 214 |"
+    assert lines[3] == "| full | 40.0% |  |  | 1,340 |"
+    assert lines[4] == "| bm25+joins@5 | 60.0% | 2 / 0 | < 0.001 | 230 |"
+
+
+def test_sql_complete_table():
+    lines = report.sql_complete_table(sql_summary()).splitlines()
+    assert lines[0] == "| Retriever | All needed tables in top 5 | Accuracy | Some missing | Accuracy |"
+    assert lines[2] == "| bm25+joins@5 | 8 | 75.0% | 2 | 0.0% |"
+    assert lines[3] == "| minilm+joins@5 | 10 | 60.0% | 0 |  |"

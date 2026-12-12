@@ -21,7 +21,7 @@ The plan and progress are in [ROADMAP.md](ROADMAP.md).
 | 1 | Evaluation set and metrics | Done |
 | 2 | Baselines: keyword matching, BM25, small embedding models | Done |
 | 3 | Join expansion; fine-tuned retriever | Done |
-| 4 | Retrieval plus text-to-SQL on wide schemas, and in the browser demo | Planned |
+| 4 | Retrieval plus text-to-SQL on wide schemas, and in the browser demo | Done |
 
 ## Evaluation set
 
@@ -171,6 +171,40 @@ It helps on wide schemas, most at k = 3 (MiniLM on `wide10`: 88.7% to 93.6%), an
 - With join expansion it is the best retriever here: 98.3% complete@5 on `wide10`, against 97.7% for MiniLM + joins and 93.0% for BM25 + joins. The lead over MiniLM + joins is not significant (13 gained, 7 lost, p = 0.26); the lead over BM25 + joins is (50 gained, 2 lost).
 - Columns are unchanged (complete@20 on `wide10`: 94.9% to 95.0%); training is on tables only.
 
+## Text-to-SQL on wide schemas
+
+Recall says whether the right tables are in the top k; what matters in the end is whether the SQL is right. `sql_eval.py` asks the [duckdb-text2sql](../duckdb-text2sql/) model (run 2, the one in the browser demo) every `wide10_validation` question 6 times, each time with a different schema in the prompt, and runs the SQL on the question's own database. A query counts only if it returns the reference rows. One Kaggle T4 run, 74 minutes ([`notebooks/kaggle_text2sql.ipynb`](notebooks/kaggle_text2sql.ipynb)):
+
+- **own**: the question's own Spider database (4 tables on average), as in duckdb-text2sql's own results
+- **full**: the whole merged schema, about 40 tables
+- **retriever@5**: the 5 tables a retriever (with join expansion) ranks first, out of the merged schema
+- **gold**: only the tables the reference SQL uses
+
+| Schema in the prompt | Accuracy | Gained / lost vs full | p | Prompt tokens (mean) |
+|---|---|---|---|---|
+| own | 66.5% | 144 / 32 | < 0.001 | 214 |
+| full | 54.0% |  |  | 1,340 |
+| bm25+joins@5 | 61.5% | 111 / 44 | < 0.001 | 230 |
+| minilm+joins@5 | 62.1% | 116 / 43 | < 0.001 | 238 |
+| bge-small-tables+joins@5 | 62.7% | 118 / 40 | < 0.001 | 240 |
+| gold | 70.6% | 168 / 19 | < 0.001 | 129 |
+
+`bge-small-tables` is the fine-tuned retriever. p is an exact McNemar test on the same 895 questions. The own-schema result matches duckdb-text2sql's published 66.5% for run 2, so the harness reproduces that evaluation.
+
+| Retriever | All needed tables in top 5 | Accuracy | Some missing | Accuracy |
+|---|---|---|---|---|
+| bm25+joins@5 | 832 | 65.7% | 63 | 4.8% |
+| minilm+joins@5 | 874 | 63.6% | 21 | 0.0% |
+| bge-small-tables+joins@5 | 880 | 63.8% | 15 | 0.0% |
+
+- The whole 40-table schema costs 12.5 points against the question's own database, although 1,340 tokens fit the model's context easily. Most of the loss is queries that do not run (252 against 131), and the largest part of that is tables the question's database does not have: 97 such errors against 5, often a look-alike from another database (`singers` instead of `singer`).
+- Pruning to 5 retrieved tables wins back 7.5 to 8.7 of those points, with a prompt 5.6 times shorter and generation about 28% faster (708 to 729 seconds against 1,007 for the 895 questions).
+- The three retrievers cannot be told apart on SQL accuracy: fine-tuned against BM25 is 44 gained, 33 lost (p = 0.25), MiniLM against BM25 40 / 34 (p = 0.56). Their recall gap is real (880 against 832 questions complete), but the questions BM25 misses are hard anyway: the model gets only 19% of them right even with its own schema.
+- When retrieval misses a needed table the answer is almost always wrong (0 to 5%). When it does not, there is still a gap to the own schema (65.7% against 70.1% on BM25's 832 complete questions), from the other 3 or 4 tables, which come from other databases and look similar: BM25's prompts still produce 65 queries on a table the database does not have.
+- Fewer tables is better even than the own schema: with only the gold tables the model gets 70.6%. The ceiling for retrieval is above where the model starts.
+
+Details in [DESIGN.md](DESIGN.md#text-to-sql-on-wide-schemas). The browser demo prunes to 5 tables with BM25 + joins; see [duckdb-text2sql](../duckdb-text2sql/README.md).
+
 ## Quickstart
 
 ```bash
@@ -198,6 +232,14 @@ Fine-tuning builds training triplets from Spider's training split and trains bge
 uv run python -m schema_retrieval.pairs                     # data/train/triplets_wide10.jsonl
 uv run --group embed python -m schema_retrieval.train --out models/bge-small-tables --max-rows 2048
 uv run --group embed python -m schema_retrieval.evaluate --model-path models/bge-small-tables --set wide10_validation
+```
+
+The text-to-SQL run needs the duckdb-text2sql package and a GPU; the notebook installs both. Building the prompts and scoring are tested on CPU, and `--limit` runs a smoke test:
+
+```bash
+uv run python -m schema_retrieval.sql_eval --set wide10_validation --k 5 --retrievers bm25+joins minilm+joins \
+    --model-path bhargavis/schema-retrieval-bge-small
+uv run python -m schema_retrieval.report results/sql_wide10_validation.json
 ```
 
 Results are written to `results/` and models to `models/` (both git-ignored).

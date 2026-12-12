@@ -34,6 +34,8 @@ complete@k for tables, against the untuned model on the same questions:
 
 On `wide10`, 25 questions became complete at k = 5 and 6 stopped being (exact McNemar test, p < 0.001). The gain is on questions that need several tables: complete@5 for 3 or more tables goes from 75.4% to 83.6%. With the project's join expansion (each of the top 3 tables followed by the tables it refers to by key name) it reaches 98.3% on `wide10`, against 97.7% for all-MiniLM-L6-v2 and 93.0% for BM25 with the same expansion; the lead over MiniLM is within noise (13 gained, 7 lost, p = 0.26).
 
+In text-to-SQL the better retrieval barely shows. With the [duckdb-text2sql](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora) 0.8B model on `wide10`, execution accuracy is 54.0% with the whole schema in the prompt, 62.7% with this model's top 5 tables (with join expansion), 61.5% with BM25's and 62.1% with MiniLM's; the three are not significantly different (against BM25: 44 gained, 33 lost, p = 0.25). The questions BM25 misses are mostly ones the SQL model gets wrong anyway. Details in the project's [README](https://github.com/bhargaviHQ/huggingface-projects/tree/main/schema-retrieval#text-to-sql-on-wide-schemas).
+
 complete@k is the share of questions whose gold tables are all in the top k, on [bhargavis/schema-retrieval-eval](https://huggingface.co/datasets/bhargavis/schema-retrieval-eval): Spider's 895 validation questions with their own database (`spider`, 4 tables on average) and with 5 or 10 databases merged into one schema (`wide5`, `wide10`, about 20 and 40 tables). The validation databases never appear in training.
 
 ## Usage
@@ -65,6 +67,7 @@ Triplets come from Spider-DuckDB's training split (`schema_retrieval.pairs`): fo
 ## Limitations
 
 - Trained and evaluated on Spider, whose questions were written by people looking at the schema and often reuse its words. Questions from real users, and real warehouses with hundreds of tables and similar names, will be harder.
+- Better table recall than BM25 did not give significantly better SQL with a 0.8B text-to-SQL model (see Results). Prefer BM25 where a model download is a cost, as in the duckdb-text2sql browser demo.
 - Tables only. It ranks columns too, through the same embeddings, but was not trained for that.
 - English only, like Spider.
 
