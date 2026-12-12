@@ -3,10 +3,14 @@
 import { CacheManager, Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/+esm';
 import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from './lib.js';
+import { pickTables, prunedSchema } from './retrieve.js';
 
 const WLLAMA_WASM = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm';
 const TIMEOUT_MS = 10000;
 const N_CTX = 4096; // model context in tokens: prompt plus generated SQL
+// With more tables than this, only the ones that best match the question go into the prompt (retrieve.js).
+// 5 kept every table the reference SQL needs for 93% of Spider questions on 40-table schemas.
+const PRUNE_K = 5;
 const $ = (id) => document.getElementById(id);
 
 const manifest = await (await fetch('data/manifest.json')).json();
@@ -56,6 +60,7 @@ function openExamples() {
 async function openFiles(files) {
   const tables = [];
   let schema = '';
+  let ddl = [];
   const opened = await openDatabase(async (db, conn) => {
     for (const [i, f] of [...files].entries()) {
       const reader = readerFor(f.name);
@@ -73,8 +78,12 @@ async function openFiles(files) {
     }
     const sqls = (await conn.query('SELECT sql FROM duckdb_tables() ORDER BY table_name')).getChildAt(0).toArray();
     schema = schemaDdl(sqls);
+    // table names, columns and CREATE statements, for pruning the schema to the tables a question needs
+    const rows = (await conn.query(`SELECT t.table_name, t.sql, list(c.column_name ORDER BY c.column_index) AS columns
+      FROM duckdb_tables() t JOIN duckdb_columns() c USING (table_name) GROUP BY ALL ORDER BY t.table_name`)).toArray();
+    ddl = rows.map((r) => ({ name: r.table_name, sql: r.sql, columns: [...r.columns.toArray()] }));
   });
-  return { ...opened, tables, schema };
+  return { ...opened, tables, schema, ddl };
 }
 
 async function isSingleSelect(conn, sql) {
@@ -111,7 +120,7 @@ async function runSql(conn, dbName, sql) {
 
 // ---- UI
 const OWN = 'own-files';  // value of the database option for the visitor's own files
-let own = null;           // { db, conn, tables, schema } once files are loaded
+let own = null;           // { db, conn, tables, schema, ddl } once files are loaded
 const dbSelect = $('db');
 for (const name of Object.keys(manifest.databases)) dbSelect.add(new Option(name, name));
 
@@ -123,11 +132,13 @@ function showDb() {
   const box = $('examples');
   if (dbSelect.value === OWN) {
     showSchema(own.schema);
+    $('prune-row').hidden = own.tables.length <= PRUNE_K;
     $('examples-label').textContent = 'The model never saw your data in training, so expect more mistakes than on the examples. '
       + 'Questions work best when they use the table and column names.';
     box.replaceChildren();
     return;
   }
+  $('prune-row').hidden = true;
   const d = manifest.databases[dbSelect.value];
   showSchema(d.schema);
   $('examples-label').textContent = 'Examples (questions it answers correctly):';
@@ -239,7 +250,14 @@ function showTable(fields, rows) {
 
 // The selected database: its connection, the name to USE, and the prompt for a question
 async function target(question) {
-  if (dbSelect.value === OWN) return { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) };
+  if (dbSelect.value === OWN) {
+    if (question && own.tables.length > PRUNE_K && $('prune').checked) {
+      const picked = pickTables(question, own.ddl, PRUNE_K);
+      return { conn: own.conn, name: null, picked,
+               prompt: buildPrompt(manifest.prompt, prunedSchema(own.ddl, picked), question) };
+    }
+    return { conn: own.conn, name: null, prompt: buildPrompt(manifest.prompt, own.schema, question) };
+  }
   const d = manifest.databases[dbSelect.value];
   return { conn: (await examples).conn, name: dbSelect.value, prompt: d.prompt_head + question + d.prompt_tail };
 }
@@ -268,6 +286,8 @@ async function run() {
   $('result-panel').hidden = false;
   $('table-wrap').hidden = true;
   $('sql').value = '';
+  $('picked').hidden = !t.picked;
+  if (t.picked) $('picked').textContent = `Tables given to the model: ${t.picked.join(', ')}.`;
   setStatus('Generating...');
   const start = performance.now();
   try {
