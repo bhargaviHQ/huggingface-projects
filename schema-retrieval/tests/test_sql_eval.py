@@ -4,7 +4,7 @@ import pytest
 
 from schema_retrieval.data import Example
 from schema_retrieval.schema import Schema
-from schema_retrieval.sql_eval import attach, by_complete, compare, mcnemar, prompt_sets, pruned, rank
+from schema_retrieval.sql_eval import attach, by_complete, compare, label, mcnemar, prompt_sets, pruned, rank
 
 SINGER = "CREATE TABLE singer(Singer_ID BIGINT, \"Name\" VARCHAR, Age BIGINT);;"
 CONCERT = "CREATE TABLE concert(concert_ID BIGINT, Singer_ID BIGINT, \"Year\" VARCHAR);;"
@@ -77,3 +77,13 @@ def test_rank_names_match_the_evaluation_cli():
     assert out["bm25"]["q1"][0] == "concert"
     # concert refers to singer through Singer_ID, so join expansion moves singer up
     assert out["bm25+joins"]["q1"][:2] == ["concert", "singer"]
+
+
+def test_label_renames_set_and_adds_the_prompt_tables():
+    records = [{"set": "full", "id": "q1", "correct": True},
+               {"set": "bm25+joins@2", "id": "q1", "correct": False},
+               {"set": "gold", "id": "q1", "correct": True}]
+    out = label(records, {"bm25+joins": {"q1": ["a", "b", "c"]}}, 2)
+    assert out[0] == {"condition": "full", "id": "q1", "correct": True}
+    assert out[1] == {"condition": "bm25+joins@2", "id": "q1", "correct": False, "tables": ["a", "b"]}
+    assert "tables" not in out[2] and records[0]["set"] == "full"  # the input is not changed

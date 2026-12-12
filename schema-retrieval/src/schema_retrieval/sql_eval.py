@@ -72,6 +72,20 @@ def attach(sets: dict[str, list[dict]], rows: dict[str, dict], db_dir: Path) -> 
     return {name: [full(ex) for ex in exs] for name, exs in sets.items()}
 
 
+def label(records: list[dict], rankings: dict[str, dict[str, list[str]]], k: int) -> list[dict]:
+    """duckdb-text2sql's evaluation records (with `set`) as records with `condition`, and for retriever
+    conditions the k tables that were in the prompt."""
+    out = []
+    for rec in records:
+        rec = dict(rec)
+        rec = {"condition": rec.pop("set"), **rec}
+        retriever = rec["condition"].removesuffix(f"@{k}")
+        if retriever != rec["condition"] and retriever in rankings:
+            rec["tables"] = rankings[retriever][rec["id"]][:k]
+        out.append(rec)
+    return out
+
+
 def mcnemar(b: int, c: int) -> float:
     """Exact two-sided McNemar p-value for b questions right only in one condition and c only in the other."""
     n = b + c
@@ -161,25 +175,21 @@ def main(argv: list[str] | None = None) -> dict:
     model, tok = sft.load_model(cfg)
     t0 = time.time()
     res, _ = sft.evaluate_adapter(model, tok, sets, cfg, args.adapter)
-    ids_tables = {f"{r}@{args.k}": {i: ranks[i][: args.k] for i, ranks in rankings[r].items()} for r in rankings}
-    records = []
-    for rec in res["records"]:
-        rec = {"condition": rec.pop("set"), **rec}
-        if rec["condition"] in ids_tables:
-            rec["tables"] = ids_tables[rec["condition"]][rec["id"]]
-        records.append(rec)
+    seconds = round(time.time() - t0)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    stem = args.out_dir / f"sql_{args.set}"
+    # the raw predictions first, so an error below cannot lose an hour of generation
+    stem.with_suffix(".raw.json").write_text(json.dumps(res))
+    records = label(res["records"], rankings, args.k)
+    stem.with_suffix(".jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     tokens = {name: round(sum(len(tok(sft.prompt_text(tok, ex["schema"], ex["question"]),
                                       add_special_tokens=False)["input_ids"]) for ex in exs) / len(exs))
               for name, exs in sets.items()}
-    summary = {"set": args.set, "k": args.k, "adapter": args.adapter, "questions": len(wide),
-               "seconds": round(time.time() - t0),
+    summary = {"set": args.set, "k": args.k, "adapter": args.adapter, "questions": len(wide), "seconds": seconds,
                "conditions": {name: s | {"prompt_tokens": tokens[name], "seconds": res["summary"][name]["seconds"]}
                               for name, s in compare(records).items()},
                "retrieval_complete": by_complete(records, wide, args.k)}
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    stem = args.out_dir / f"sql_{args.set}"
     stem.with_suffix(".json").write_text(json.dumps(summary, indent=2))
-    stem.with_suffix(".jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     print(json.dumps(summary, indent=2))
     return summary
 
