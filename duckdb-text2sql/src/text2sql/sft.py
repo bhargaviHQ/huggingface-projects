@@ -89,6 +89,11 @@ def prompt_text(tok, schema: str, question: str, evidence: str = "") -> str:
                                    add_generation_prompt=True, enable_thinking=False)
 
 
+def _prompt(tok, ex: dict) -> str:
+    """Prompt for an eval example; BIRD examples carry an evidence hint, Spider ones do not."""
+    return prompt_text(tok, ex["schema"], ex["question"], ex.get("evidence", ""))
+
+
 def encode(tok, schema: str, question: str, sql: str, max_len: int) -> dict | None:
     """Token ids with labels only on the answer. Prompt and answer are tokenized separately,
     exactly as at inference, where the prompt is tokenized alone and the model continues it."""
