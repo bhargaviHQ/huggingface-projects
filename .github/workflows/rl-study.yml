@@ -1,0 +1,43 @@
+name: rl-study tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "rl-study/**"
+      - "duckdb-text2sql/src/**"  # rl-study imports text2sql
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/rl-study.yml"
+  pull_request:
+    paths:
+      - "rl-study/**"
+      - "duckdb-text2sql/src/**"  # rl-study imports text2sql
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/rl-study.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: rl-study
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: rl-study/uv.lock
+      - name: Run tests
+        run: uv run --locked pytest -q
