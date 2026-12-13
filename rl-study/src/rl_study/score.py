@@ -9,19 +9,57 @@ Diversity, per question:
   distinct_sql      distinct queries among the k answers (after normalization)
   distinct_results  distinct result sets among the answers that ran
 A model that only sharpens should lose diversity first: fewer distinct queries, the same few answers.
+
+Every answer also gets a kind (KINDS): why it failed, or `correct`. Errors are classified from
+DuckDB's message (unknown column, unknown table, syntax, types, ...); answers that run but are wrong
+are split by whether the column count, the row count or only the values differ.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import sqlglot
-from text2sql.compare import results_match, run_query
+from text2sql.compare import UnsafeQuery, results_match, run_query
 from text2sql.reward import gold_rows
 
 NO_SQL, EXEC_ERROR, WRONG, CORRECT = "no_sql", "exec_error", "wrong_result", "correct"
+
+# (kind, pattern on the first line of the error message), first match wins
+_ERROR_KINDS = (
+    ("timeout", r"^INTERRUPT Error"),
+    ("unknown_column", r'Referenced column "[^"]*" not found|does not have a column named'),
+    ("unknown_table", r'^Catalog Error: Table with name|Referenced table "[^"]*" not found'),
+    ("unknown_function", r"^Catalog Error: (Scalar|Aggregate|Table) Function with name"),
+    ("group_by", r"must appear in the GROUP BY clause"),
+    ("type_mismatch", r"^Conversion Error|Cannot compare values of type|Cannot mix values of type|"
+                      r"No function matches the given name and argument types"),
+    ("syntax", r"^Parser Error"),
+)
+KINDS = (CORRECT, "wrong_columns", "wrong_row_count", "wrong_values", NO_SQL, "not_select",
+         *(k for k, _ in _ERROR_KINDS), "other_error")
+
+
+def error_kind(exc: Exception) -> str:
+    if isinstance(exc, UnsafeQuery):
+        return "not_select"
+    first = str(exc).splitlines()[0] if str(exc) else ""
+    for kind, pattern in _ERROR_KINDS:
+        if re.search(pattern, first):
+            return kind
+    return "other_error"
+
+
+def wrong_kind(gold: list, pred: list) -> str:
+    """Why rows that do not match differ. pred is capped at len(gold) + 1 rows, enough to tell."""
+    if gold and pred and len(gold[0]) != len(pred[0]):
+        return "wrong_columns"
+    if len(gold) != len(pred):
+        return "wrong_row_count"
+    return "wrong_values"
 
 
 def normalize_sql(sql: str) -> str:
@@ -44,18 +82,21 @@ def result_key(rows: list, ordered: bool) -> str:
 class Scored:
     status: str
     result: str | None  # result_key for answers that ran, else None
+    kind: str = CORRECT
 
 
 def score_one(db_path: str, gold_sql: str, ordered: bool, sql: str, timeout_s: float) -> Scored:
     if not sql.strip():
-        return Scored(NO_SQL, None)
+        return Scored(NO_SQL, None, NO_SQL)
     gold = list(gold_rows(db_path, gold_sql))
     try:
         pred = run_query(Path(db_path), sql, timeout_s=timeout_s, threads=1, sandbox=True,
                          max_rows=len(gold) + 1)
-    except Exception:
-        return Scored(EXEC_ERROR, None)
-    return Scored(CORRECT if results_match(gold, pred, ordered) else WRONG, result_key(pred, ordered))
+    except Exception as e:
+        return Scored(EXEC_ERROR, None, error_kind(e))
+    if results_match(gold, pred, ordered):
+        return Scored(CORRECT, result_key(pred, ordered), CORRECT)
+    return Scored(WRONG, result_key(pred, ordered), wrong_kind(gold, pred))
 
 
 def score_samples(ex: dict, sqls: list[str], timeout_s: float = 10.0) -> dict:
@@ -69,6 +110,7 @@ def score_samples(ex: dict, sqls: list[str], timeout_s: float = 10.0) -> dict:
         scored.append(cache[key])
     return {
         "statuses": [s.status for s in scored],
+        "kinds": [s.kind for s in scored],
         "n": len(scored),
         "n_correct": sum(s.status == CORRECT for s in scored),
         "distinct_sql": len({k for k in cache if k}),

@@ -34,6 +34,30 @@ def test_score_samples_statuses_counts_and_diversity(ex):
     assert (r["n"], r["n_correct"]) == (7, 3)
     assert r["distinct_sql"] == 5  # the empty answer is not a query
     assert r["distinct_results"] == 2  # the right rows, and all rows
+    assert r["kinds"] == ["correct", "correct", "correct", "wrong_row_count", "unknown_column", "no_sql",
+                          "not_select"]
+
+
+@pytest.mark.parametrize("sql,kind", [
+    ("SELECT name, age FROM singer WHERE age > 28", "wrong_columns"),
+    ("SELECT name FROM singer WHERE age < 28", "wrong_row_count"),
+    ("SELECT name FROM singer WHERE age < 40 OR age > 40 ORDER BY age LIMIT 2", "wrong_values"),
+    ("SELECT nope.name FROM singer", "unknown_table"),
+    ("SELECT name FROM singers", "unknown_table"),
+    ("SELECT frobnicate(name) FROM singer", "unknown_function"),
+    ("SELECT name, count(*) FROM singer", "group_by"),
+    ("SELECT name FROM singer WHERE name > 3", "type_mismatch"),
+    ("SELECT name FROM singer WHERE age > CAST('x' AS INT)", "type_mismatch"),
+    ("SELEC name FROM singer", "syntax"),
+    ("SELECT 1; SELECT 2", "not_select"),
+])
+def test_kinds(ex, sql, kind):
+    assert score_samples(ex, [sql])["kinds"] == [kind]
+
+
+def test_timeout_kind(ex):
+    slow = "SELECT count(*) FROM range(100000000) a, range(100000) b"
+    assert score_samples(ex, [slow], timeout_s=0.3)["kinds"] == ["timeout"]
 
 
 def test_order_matters_only_for_ordered_questions(ex):

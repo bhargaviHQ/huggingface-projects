@@ -11,6 +11,8 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Optional: figures (python -m rl_study.plot)
+plot = ["matplotlib>=3.9"]
 
 [tool.uv.sources]
 duckdb-text2sql = { path = "../duckdb-text2sql", editable = true }
