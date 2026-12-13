@@ -2,7 +2,7 @@
 
 import re
 
-from text2sql.sft import LORA_TARGETS, length_grouped_batches, target_text
+from text2sql.sft import LORA_TARGETS, _prompt, length_grouped_batches, target_text
 
 # Linear layer names of Qwen/Qwen3.5-0.8B (layer index replaced by N), from the model config.
 REAL_LINEAR_NAMES = [
@@ -35,3 +35,17 @@ def test_length_grouped_batches_use_every_example_once():
 
 def test_target_text():
     assert target_text("SELECT 1") == "```sql\nSELECT 1\n```"
+
+
+class _ChatTok:
+    """Stand-in tokenizer: joins message contents instead of applying a real chat template."""
+
+    def apply_chat_template(self, msgs, **_):
+        return "\n".join(m["content"] for m in msgs)
+
+
+def test_eval_prompt_adds_hint_only_when_present():
+    spider = {"schema": "CREATE TABLE t (a INT);", "question": "How many rows?"}
+    bird = {**spider, "evidence": "rows means records"}
+    assert "Hint:" not in _prompt(_ChatTok(), spider)
+    assert "Hint: rows means records" in _prompt(_ChatTok(), bird)
