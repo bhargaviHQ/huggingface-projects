@@ -1,7 +1,8 @@
 """Summaries of sample files: pass@k with confidence intervals, diversity, and paired comparisons.
 
     python -m rl_study.report results/samples_base_*.jsonl results/samples_run2_*.jsonl \\
-        results/samples_grpo_*.jsonl --baseline base
+        results/samples_grpo_*.jsonl --baseline base --by difficulty --by db \\
+        --transitions base:run2 --transitions run2:grpo
 
 prints, per set, pass@k for every model with a 95% bootstrap interval, then each model minus the
 baseline on the same questions (paired bootstrap). The question the study asks is visible in the
@@ -18,7 +19,8 @@ from pathlib import Path
 import numpy as np
 
 from .passk import bootstrap_ci, ks_for, paired_diff_ci, per_question
-from .score import CORRECT, EXEC_ERROR, NO_SQL
+from . import transitions
+from .score import CORRECT, EXEC_ERROR, KINDS, NO_SQL
 
 SHOWN_KS = (1, 4, 16)
 
@@ -49,6 +51,9 @@ def summarize(records: list[dict]) -> dict:
             "sample_status": {s: round(statuses.count(s) / len(statuses), 4)
                               for s in (CORRECT, "wrong_result", EXEC_ERROR, NO_SQL)},
         }
+        kinds = [k for r in rs for k in r.get("kinds", [])]  # absent in samples scored before kinds existed
+        if kinds:
+            out[name]["sample_kind"] = {k: round(kinds.count(k) / len(kinds), 4) for k in KINDS if k in kinds}
     return out
 
 
@@ -108,12 +113,55 @@ def compare_table(models: dict[str, list[dict]], baseline: str | None, ks=SHOWN_
     return "\n".join(lines)
 
 
+def breakdown_table(models: dict[str, list[dict]], field: str, ks=(1, 16)) -> str:
+    """pass@k per group of questions (field = "difficulty" or "db"), every model on the same questions.
+    No intervals: groups are small, and this table is for finding where models differ."""
+    sets = sorted({r["set"] for rs in models.values() for r in rs})
+    lines = []
+    for name in sets:
+        ids, by_id = aligned(models, name)
+        first = next(iter(by_id.values()))
+        groups: dict[str, list[str]] = defaultdict(list)
+        for i in ids:
+            groups[first[i][field]].append(i)
+        if len(groups) < 2:
+            continue
+        kmax = min(r["n"] for d in by_id.values() for r in d.values() if r["id"] in ids)
+        shown = [k for k in ks if k <= kmax]
+        lines += [f"### {name} by {field}", "",
+                  f"| {field} | questions | " + " | ".join(f"{m} pass@{k}" for m in by_id for k in shown) + " |",
+                  "|---|---|" + "---|" * (len(by_id) * len(shown))]
+        for g in sorted(groups, key=lambda g: (-len(groups[g]), g)):
+            cells = [f"{_pk(recs, groups[g], k).mean():.1%}" for recs in by_id.values() for k in shown]
+            lines.append(f"| {g} | {len(groups[g])} | " + " | ".join(cells) + " |")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--baseline", default="base", help="model label the others are compared with")
+    ap.add_argument("--by", action="append", default=[], choices=["difficulty", "db"],
+                    help="also break pass@1 and pass@16 down by this field (repeatable)")
+    ap.add_argument("--transitions", action="append", default=[], metavar="BEFORE:AFTER",
+                    help="per-question changes between two models, e.g. run2:grpo (repeatable)")
     args = ap.parse_args()
-    print(compare_table(load(args.files), args.baseline))
+    models = load(args.files)
+    named = [args.baseline] + [m for pair in args.transitions for m in pair.split(":")]
+    unknown = [m for m in named if m not in models]
+    if unknown or any(pair.count(":") != 1 for pair in args.transitions):
+        ap.error(f"unknown models {unknown}; the files have {sorted(models)}" if unknown
+                 else "--transitions needs BEFORE:AFTER")
+    print(compare_table(models, args.baseline))
+    for field in args.by:
+        print(breakdown_table(models, field))
+    for pair in args.transitions:
+        before, _, after = pair.partition(":")
+        for name in sorted({r["set"] for rs in models.values() for r in rs}):
+            ids, by_id = aligned({m: models[m] for m in (before, after)}, name)
+            if ids:
+                print(transitions.table(transitions.compare(by_id[before], by_id[after], ids), before, after, name))
 
 
 if __name__ == "__main__":

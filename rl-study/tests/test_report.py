@@ -1,6 +1,6 @@
 import json
 
-from rl_study.report import aligned, compare_table, load, summarize
+from rl_study.report import aligned, breakdown_table, compare_table, load, summarize
 
 
 def rec(label, qid, n_correct, n=4, set_="spider_val", distinct=2):
@@ -17,6 +17,12 @@ def test_summarize():
     assert s["pass_at_k"]["4"]["mean"] == round(2 / 3, 4)
     assert (s["never_correct"], s["always_correct"]) == (1, 1)
     assert s["sample_status"]["correct"] == 0.5
+    assert "sample_kind" not in s  # records without kinds
+
+
+def test_summarize_kind_shares():
+    r = {**rec("m", "a", 1, n=4), "kinds": ["correct", "unknown_column", "unknown_column", "syntax"]}
+    assert summarize([r])["spider_val"]["sample_kind"] == {"correct": 0.25, "unknown_column": 0.5, "syntax": 0.25}
 
 
 def test_load_merges_resumed_files_and_aligns_common_questions(tmp_path):
@@ -39,3 +45,15 @@ def test_compare_table_shows_sharpening():
     assert "| model | pass@1 | pass@4 | pass@16 | distinct SQL |" in table
     diff_row = table.splitlines()[-1]
     assert diff_row.startswith("| grpo | +") and "| -" in diff_row  # up at pass@1, down at pass@16
+
+
+def test_breakdown_table_groups_questions():
+    def r(label, qid, c, difficulty):
+        return {**rec(label, qid, c, n=16, set_="bird_hint"), "difficulty": difficulty, "db": "x"}
+    base = [r("base", "a", 8, "simple"), r("base", "b", 0, "simple"), r("base", "c", 0, "challenging")]
+    grpo = [r("grpo", "a", 16, "simple"), r("grpo", "b", 0, "simple"), r("grpo", "c", 1, "challenging")]
+    table = breakdown_table({"base": base, "grpo": grpo}, "difficulty")
+    assert "| difficulty | questions | base pass@1 | base pass@16 | grpo pass@1 | grpo pass@16 |" in table
+    assert "| simple | 2 | 25.0% | 50.0% | 50.0% | 50.0% |" in table
+    assert "| challenging | 1 | 0.0% | 0.0% | 6.2% | 100.0% |" in table
+    assert breakdown_table({"base": base, "grpo": grpo}, "db") == ""  # one group: nothing to break down

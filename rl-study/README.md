@@ -26,14 +26,21 @@ Status: Day 2 of the plan, the sampling and statistics harness. No results yet.
 - **pass@k.** The unbiased estimator of Chen et al. (2021), `1 - C(n-c, k) / C(n, k)` for n samples with c correct, averaged over questions, for k = 1, 2, 4, 8, 16.
 - **Uncertainty.** 95% percentile bootstrap over questions (10,000 resamples). Models are compared on the same questions with a paired bootstrap of the per-question differences.
 - **Diversity.** Per question, the number of distinct queries (after normalizing with sqlglot) and of distinct result sets. Sharpening should show up as fewer distinct queries.
+- **Per-question changes.** Category counts with a two-sided Fisher exact test per question, so changes that 16 samples cannot distinguish from noise are not counted as changes.
 
 ## Running
 
 Sampling needs a GPU; the notebook [`notebooks/kaggle_passk.ipynb`](notebooks/kaggle_passk.ipynb) runs one model per session on a Kaggle T4 and uploads the samples to a private dataset repository. Then, locally:
 
 ```bash
-uv run python -m rl_study.report results/samples_*.jsonl --baseline base
+uv run python -m rl_study.report results/samples_*.jsonl --baseline base \
+    --by difficulty --by db --transitions base:run2 --transitions run2:grpo
 ```
+
+- `--by` splits pass@1 and pass@16 by BIRD difficulty or by database.
+- `--transitions BEFORE:AFTER` sorts every question into newly solved, lost, sharpened, dulled, unchanged or never solved, and counts how many of those changes pass a Fisher exact test (with 16 samples, 0 to 3 correct is still noise; 0 to 5 is not). It also reports how many questions each model solves at least once: if GRPO only sharpens, what it solves is a subset of what run2 already solved.
+- `uv run --group plot python -m rl_study.plot results/samples_*.jsonl --out results/passk.png` draws the pass@k curves, one panel per set, with 95% bands.
+- Every sampled answer has a kind: correct, wrong columns, wrong row count, wrong values, or the error class (unknown column, unknown table, unknown function, GROUP BY, type mismatch, syntax, timeout, not a SELECT).
 
 The statistics, scoring and report code is tested without a GPU: `uv run pytest -q`.
 
