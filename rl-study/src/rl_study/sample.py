@@ -1,0 +1,138 @@
+"""Sample k answers per question from one model and score every answer by execution.
+
+One model per run, so a long job fits a Kaggle session and a failed run loses one model only:
+    python -m rl_study.sample --model base --smoke
+    python -m rl_study.sample --model base --push
+    python -m rl_study.sample --model bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run2 --push
+    python -m rl_study.sample --model bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo --label grpo --push
+
+Sampling uses the GRPO rollout settings of duckdb-text2sql (temperature 1.0, top-p 1.0, no top-k,
+256 new tokens) and the same prompt as its evaluation, so pass@k measures the distribution GRPO
+trained on. Each question is one line of results/samples_<label>_<run_id>.jsonl, written as it
+finishes; --resume FILE skips the questions already in FILE and appends to it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from .data import SETS, load_set, subset
+from .report import summarize
+from .score import score_samples
+
+ROOT = Path(__file__).resolve().parents[2]
+RESULTS = ROOT / "results"
+RESULTS_REPO = "bhargavis/rl-study-results"  # private dataset repo for raw samples and summaries
+BASE_MODEL = "Qwen/Qwen3.5-0.8B"
+
+
+def label_for(model: str) -> str:
+    """"base" -> "base"; "repo@rev" -> "rev"; "user/name" -> "name"."""
+    if model == "base":
+        return "base"
+    repo, _, rev = model.partition("@")
+    return rev or repo.rsplit("/", 1)[-1]
+
+
+def load(model_spec: str, base_model: str):
+    from text2sql import sft
+
+    model, tok = sft.load_model(sft.Config(model_id=base_model))
+    if model_spec != "base":
+        from peft import PeftModel
+
+        repo, rev = sft.parse_adapter(model_spec)
+        model = PeftModel.from_pretrained(model, repo, revision=rev)
+    model.eval()
+    return model, tok
+
+
+def done_ids(path: Path | None) -> set[tuple[str, str]]:
+    if not path or not path.exists():
+        return set()
+    return {(r["set"], r["id"]) for r in map(json.loads, path.read_text().splitlines())}
+
+
+def run(args) -> Path:
+    import torch
+    from text2sql import grpo, sft
+    from text2sql.prompt import extract_sql
+
+    RESULTS.mkdir(exist_ok=True)
+    label = args.label or label_for(args.model)
+    run_id = time.strftime("%Y%m%d-%H%M%S") + ("-smoke" if args.smoke else "")
+    out = args.resume or RESULTS / f"samples_{label}_{run_id}.jsonl"
+    skip = done_ids(args.resume)
+    model, tok = load(args.model, args.base_model)
+    with open(out, "a") as f:
+        for name in args.sets:
+            exs = subset(load_set(name), 4 if args.smoke else args.subset, args.seed)
+            todo = [ex for ex in exs if (name, ex["id"]) not in skip]
+            torch.manual_seed(args.seed)
+            t0 = time.time()
+            for s in range(0, len(todo), args.chunk):
+                chunk = todo[s:s + args.chunk]
+                prompts = [sft.prompt_text(tok, ex["schema"], ex["question"], ex.get("evidence", ""))
+                           for ex in chunk]
+                texts = grpo.sample(model, tok, prompts, args.k, args.batch, args.max_new_tokens,
+                                    args.temperature)
+                for ex, answers in zip(chunk, texts):
+                    sqls = [extract_sql(a) for a in answers]
+                    rec = {"model": args.model, "label": label, "set": name, "id": ex["id"], "db": ex["db"],
+                           "difficulty": ex["difficulty"], "temperature": args.temperature, "sqls": sqls,
+                           **score_samples(ex, sqls, args.timeout)}
+                    f.write(json.dumps(rec) + "\n")
+                f.flush()
+                done = s + len(chunk)
+                print(f"[{label}] {name} {done}/{len(todo)}  {(time.time() - t0) / done:.1f}s per question",
+                      flush=True)
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    summary = {"model": args.model, "label": label, "run_id": run_id, "args": {
+        k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
+        "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+        "sets": summarize(records)}
+    summary_path = out.with_suffix(".json")
+    summary_path.write_text(json.dumps(summary, indent=2))
+    for name, s in summary["sets"].items():
+        print(f"[{label}] {name}: " + "  ".join(f"pass@{k} {v['mean']:.1%}" for k, v in s["pass_at_k"].items()))
+    if args.push and not args.smoke:
+        from huggingface_hub import create_repo, upload_file
+
+        create_repo(RESULTS_REPO, repo_type="dataset", private=True, exist_ok=True)
+        for p in (out, summary_path):
+            upload_file(path_or_fileobj=str(p), path_in_repo=f"samples/{p.name}", repo_id=RESULTS_REPO,
+                        repo_type="dataset")
+        print(f"uploaded to https://huggingface.co/datasets/{RESULTS_REPO} (private)")
+    return out
+
+
+def parse_args(argv: list[str] | None = None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", required=True, help='"base" or a LoRA adapter, REPO[@REVISION]')
+    ap.add_argument("--label", help="short model name in results and tables (default: from --model)")
+    ap.add_argument("--base-model", default=BASE_MODEL)
+    ap.add_argument("--sets", type=lambda s: s.split(","), default=list(SETS),
+                    help=f"comma-separated, from {','.join(SETS)}")
+    ap.add_argument("--k", type=int, default=16, help="samples per question")
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--max-new-tokens", type=int, default=256)
+    ap.add_argument("--batch", type=int, default=4, help="questions per generate call (each gives k answers)")
+    ap.add_argument("--chunk", type=int, default=32, help="questions between progress lines and flushes")
+    ap.add_argument("--subset", type=int, default=0, help="a fixed random subset of N questions per set (0 = all)")
+    ap.add_argument("--timeout", type=float, default=10.0, help="seconds per query")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--resume", type=Path, help="append to this samples file, skipping questions in it")
+    ap.add_argument("--smoke", action="store_true", help="4 questions per set")
+    ap.add_argument("--push", action="store_true", help=f"upload samples and summary to {RESULTS_REPO}")
+    args = ap.parse_args(argv)
+    unknown = set(args.sets) - set(SETS)
+    if unknown:
+        ap.error(f"unknown sets {sorted(unknown)}")
+    return args
+
+
+if __name__ == "__main__":
+    run(parse_args())
