@@ -228,6 +228,35 @@ Run 2 and the GRPO adapter were scored in the same session on the same questions
 
 The adapter is published as [bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo), with its results files; the GGUF and the browser demo still use run 2. More in [DESIGN.md](DESIGN.md#result-of-the-first-run).
 
+#### Longer runs with checkpoints
+
+For the pass@k study in [`../rl-study`](../rl-study), a longer run keeps its intermediate adapters:
+
+```bash
+python -m text2sql.grpo scan --skip grpo_scan_20261204-031723.jsonl --push     # 1,000 other questions
+python -m text2sql.grpo train --scan grpo_scan_20261204-031723.jsonl --scan grpo_scan_<new>.jsonl \
+    --max-steps 600 --checkpoint-every 100 --push
+```
+
+- Every 100 steps the checkpoint (adapter, optimizer and scheduler state, `trainer_state.json`) is pushed to the private repository `bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo-steps`, and its commit is tagged `step-100`, `step-200`, and so on. `repo@step-200` then loads the adapter as it was at step 200, in `rl-study` or with `--adapter`. The v1.1 adapter on the main branch of the GRPO repository is not touched.
+- At each checkpoint, 300 Spider validation questions (a fixed random subset) are scored greedily and added to `heldout.json` in the checkpoint, starting with run 2 at step 0. They are for watching the run, not for picking a checkpoint.
+- A Kaggle session ends after 12 hours. `--resume` (with the same other options) downloads the latest pushed checkpoint and continues from its step, with the optimizer state, the learning-rate schedule and the log so far.
+- With `--max-steps` beyond one pass, the questions repeat.
+
+#### Reward-gaming monitors
+
+The reward pays 0.1 for any SQL that runs, so a model can raise its reward by trading attempts that fail for safe queries that run and answer nothing. Mean reward cannot tell that apart from real progress. The reward function therefore also logs, at every step and from the same scoring pass (`src/text2sql/monitor.py`): the shares of sampled answers that are correct, wrong and failing; the distinct answers per question; and the share of "fallback" answers that run but drop every WHERE, JOIN, GROUP BY and HAVING the gold query has. `python -m text2sql.monitor results/grpo_<run_id>.json` (or `--repo ... --revision step-300` for a checkpoint) averages these over five spans of training and names these patterns:
+
+| Check | Fires when, from the first to the last fifth of training |
+|---|---|
+| `length_drop` | mean answer length falls below 70% |
+| `diversity_collapse` | distinct answers per question fall below half |
+| `fallback_rise` | fallback answers rise by more than 5% of samples |
+| `errors_to_wrong` | errors fall and wrong answers rise by more than 5% each, while correct answers rise by less than 2% |
+| `reward_without_heldout` | train reward rises by more than 0.05 while held-out accuracy moves by less than 0.5 points |
+
+The thresholds only say where to look at the samples. On the v1.1 run, which has no monitor signals or held-out points, the report shows the reward rising from 0.667 to 0.776 and entropy falling from 0.120 to 0.084 with answer length flat (36 to 35 tokens), and names no pattern.
+
 ## Quickstart
 
 ```bash

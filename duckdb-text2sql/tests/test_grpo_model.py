@@ -4,6 +4,8 @@
         --with accelerate pytest tests/test_grpo_model.py
 """
 
+import json
+
 import duckdb
 import pytest
 
@@ -80,3 +82,92 @@ def test_update_check_counts_skipped_steps(tok, tiny):
     history = [{"grad_norm": float("nan"), "loss": 0.1}, {"grad_norm": 0.5, "loss": 0.1}, {"train_loss": 0.1}]
     assert grpo.update_check(history, before, model) == {"steps": 2, "finite_grad_steps": 1,
                                                           "lora_tensors_changed": 0, "lora_tensors": len(before)}
+
+
+def _shorter_is_better(completions, **_):
+    return [-float(len(c)) for c in completions]
+
+
+def test_checkpoints_are_scored_and_handed_to_the_uploader(tok, tiny, questions, tmp_path):
+    from dataclasses import replace
+
+    cfg = replace(CFG, max_steps=3, checkpoint_every=2)
+    uploaded, modes = [], []
+
+    def evaluate(model, step):
+        modes.append(model.training)
+        return {"heldout/spider_val": float(step)}
+
+    def upload(folder, step):
+        uploaded.append((step, sorted(p.name for p in folder.iterdir())))
+
+    cb = grpo.checkpoint_callback(evaluate=evaluate, upload=upload)
+    model = _lora(tiny)
+    grpo.grpo_train(cfg, model, tok, questions, tmp_path / "out", reward_funcs=[_shorter_is_better], callbacks=[cb])
+    # a checkpoint every 2 steps, and one at the end
+    assert [s for s, _ in uploaded] == [2, 3]
+    files = uploaded[-1][1]
+    for name in ("adapter_model.safetensors", "adapter_config.json", "optimizer.pt", "scheduler.pt",
+                 "trainer_state.json", "heldout.json"):
+        assert name in files
+    held = json.loads((tmp_path / "out" / "checkpoint-3" / "heldout.json").read_text())
+    assert held == [{"step": 2, "heldout/spider_val": 2.0}, {"step": 3, "heldout/spider_val": 3.0}]
+    assert modes == [False, False]  # scored in eval mode; training mode is restored after
+
+
+def test_resume_continues_from_the_checkpoint(tok, tiny, questions, tmp_path):
+    from dataclasses import replace
+
+    from safetensors.torch import load_file
+
+    first = replace(CFG, max_steps=2, checkpoint_every=2)
+    grpo.grpo_train(first, _lora(tiny), tok, questions, tmp_path / "a", reward_funcs=[_shorter_is_better])
+    ckpt = tmp_path / "a" / "checkpoint-2"
+    saved = load_file(str(ckpt / "adapter_model.safetensors"))
+
+    from transformers import TrainerCallback
+
+    at_start = {}
+
+    class FirstStep(TrainerCallback):
+        def on_step_begin(self, args, state, control, model=None, **_):
+            if not at_start:
+                at_start["step"] = state.global_step
+                at_start["weights"] = {n: p.detach().clone() for n, p in model.named_parameters() if "lora_" in n}
+
+    fresh = _lora(tiny)  # untrained adapter: resume must load the checkpoint's weights into it
+    resumed = replace(CFG, max_steps=4, checkpoint_every=2)
+    history, _ = grpo.grpo_train(resumed, fresh, tok, questions, tmp_path / "b", reward_funcs=[_shorter_is_better],
+                                 callbacks=[FirstStep()], resume_from=ckpt)
+    assert at_start["step"] == 2
+    # the log of steps 1-2 comes back from the checkpoint; steps 3-4 are new
+    assert [h["step"] for h in history if "loss" in h] == [1, 2, 3, 4]
+    assert (tmp_path / "b" / "checkpoint-4").exists()
+    # resumed from the saved weights, not from the fresh adapter
+    names = {k.replace(".default", "") for k in at_start["weights"]}
+    assert len(saved) == len(names)
+    for name, w in at_start["weights"].items():
+        key = next(k for k in saved if name.replace(".default", "").endswith(k.split("base_model.model.", 1)[-1]))
+        assert torch.equal(w.cpu().float(), saved[key].float()), name
+
+
+def test_latest_checkpoint_reads_step_tags(monkeypatch):
+    from types import SimpleNamespace
+
+    import huggingface_hub
+
+    refs = SimpleNamespace(tags=[SimpleNamespace(name=n) for n in ("v1", "step-100", "step-1200", "step-x")])
+    monkeypatch.setattr(huggingface_hub, "list_repo_refs", lambda repo: refs)
+    assert grpo.latest_checkpoint("any/repo") == 1200
+    monkeypatch.setattr(huggingface_hub, "list_repo_refs",
+                        lambda repo: SimpleNamespace(tags=[SimpleNamespace(name="v1")]))
+    assert grpo.latest_checkpoint("any/repo") is None
+
+
+def test_monitor_signals_reach_the_training_log(tok, tiny, questions, tmp_path):
+    history, _ = grpo.grpo_train(CFG, _lora(tiny), tok, questions, tmp_path / "out")  # the execution reward
+    steps = [h for h in history if "loss" in h]
+    assert steps and all(k in steps[0] for k in ("monitor/correct", "monitor/exec_error", "monitor/distinct_sql",
+                                                 "monitor/fallback"))
+    # a random tiny model writes no valid SQL
+    assert steps[0]["monitor/exec_error"] == 1.0

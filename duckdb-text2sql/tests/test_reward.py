@@ -54,3 +54,13 @@ def test_gold_runs_once_per_question(db):
         score(db, GOLD, True, "SELECT 1")
     info = reward.gold_rows.cache_info()
     assert (info.misses, info.hits) == (1, 7)
+
+
+def test_execution_reward_logs_monitor_signals_from_one_scoring_pass(db):
+    logged = {}
+    completions = [GOLD, GOLD, "SELECT name FROM city", "SELECT nam FROM city"]
+    rewards = execution_reward(completions=completions, prompts=["p1", "p1", "p2", "p2"], db_path=[db] * 4,
+                               gold_sql=[GOLD] * 4, ordered=[True] * 4, log_metric=logged.__setitem__)
+    assert rewards == [CORRECT, CORRECT, RUNS, FAILS]
+    assert logged == {"monitor/correct": 0.5, "monitor/wrong_result": 0.25, "monitor/exec_error": 0.25,
+                      "monitor/distinct_sql": (1 / 2 + 2 / 2) / 2, "monitor/fallback": 0.25}
