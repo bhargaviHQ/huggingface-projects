@@ -9,7 +9,8 @@ copies of each database:
 
     shuffle   every table's rows stored in another order
     permute   each column's values permuted independently within its table: the same values (and so
-              the same uniqueness), but different rows go together
+              the same uniqueness), but different rows go together. Id-like columns whose values
+              correspond one to one (an id and an external id for the same player) move together
     subset    about a fifth of each table's rows removed (not by default, see below)
 
 A correct answer is robust if it still returns the gold query's rows on every copy where the gold
@@ -21,10 +22,10 @@ query has an ORDER BY and the answer has none; otherwise the difference is betwe
 Shuffle and permute keep foreign keys intact: permuting a column keeps its set of values, so every
 key still points at an existing row. Subset does not: a removed row leaves keys elsewhere pointing at
 nothing, and then an extra inner join that is harmless on consistent data drops rows. On the first
-859 Spider questions sampled from the base model, 52 of the 96 distinct answers that failed some copy
+859 Spider questions sampled from the base model, 54 of the 95 distinct answers that failed some copy
 failed only the subset copy, and the ones read were mostly such joins. So subset is a stricter
 reading (the answer must not depend on the data being consistent), used only when asked for with
---kinds. With the default copies, 46 of the 2,092 correct samples (2.2%) were fragile; of six read,
+--kinds. With the default copies, 42 of the 2,092 correct samples (2.0%) were fragile; of six read,
 five were right by accident (a hard-coded country code, a join that counts friendships instead of
 students) and one was not: permute keeps single columns unique but can repeat a pair of values, so
 COUNT(DISTINCT x) and COUNT(*) can differ on a copy where a two-column key is no longer unique.
@@ -41,6 +42,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -86,13 +88,46 @@ def build_variant(src: Path, dst: Path, kind: str, seed: int) -> Path:
                 cols = [c for (c,) in con.execute(
                     "SELECT column_name FROM duckdb_columns() WHERE database_name = 'src' AND schema_name = ? "
                     "AND table_name = ? ORDER BY column_index", [schema, table]).fetchall()]
-                parts = [f"(SELECT {_q(c)} FROM {source} ORDER BY hash(rowid, {seed}, {salt}, {i}))"
-                         for i, c in enumerate(cols)]
-                body = "SELECT * FROM " + " POSITIONAL JOIN ".join(parts)
+                # id-like columns that correspond one to one (an id and an external id for the same
+                # thing) move together, so a join on either still finds the same rows
+                groups = _key_groups(con, source, cols)
+                parts = [f"(SELECT {', '.join(map(_q, g))} FROM {source} ORDER BY hash(rowid, {seed}, {salt}, {i}))"
+                         for i, g in enumerate(groups)]
+                body = f"SELECT {', '.join(map(_q, cols))} FROM " + " POSITIONAL JOIN ".join(parts)
             con.execute(f"CREATE TABLE {_q(schema)}.{_q(table)} AS {body}")
         con.execute("DETACH src")
     tmp.rename(dst)
     return dst
+
+
+KEY_NAME = re.compile(r"(id|code|key)$", re.IGNORECASE)
+
+
+def _key_groups(con, source: str, cols: list[str]) -> list[list[str]]:
+    """Columns grouped for permuting: id-like columns (named ...id, ...code or ...key) whose values
+    correspond one to one in this table share a group; every other column is a group of its own."""
+    keys = [c for c in cols if KEY_NAME.search(c)]
+    parent = {c: c for c in cols}
+
+    def root(c):
+        while parent[c] != c:
+            c = parent[c]
+        return c
+
+    pairs = [(a, b) for i, a in enumerate(keys) for b in keys[i + 1:]]
+    if pairs:
+        # one to one: about as many distinct pairs as distinct values in either column. 1% slack for
+        # dirty data (BIRD's Player_Attributes has 11,069 pairs of 11,060 and 11,062 ids); two
+        # unrelated id columns form far more pairs than that
+        exprs = ", ".join(f"count(DISTINCT ({_q(a)}, {_q(b)})) <= 1.01 * greatest(count(DISTINCT {_q(a)}), "
+                          f"count(DISTINCT {_q(b)}))" for a, b in pairs)
+        for (a, b), one_to_one in zip(pairs, con.execute(f"SELECT {exprs} FROM {source}").fetchone()):
+            if one_to_one:
+                parent[root(b)] = root(a)
+    groups: dict[str, list[str]] = {}
+    for c in cols:
+        groups.setdefault(root(c), []).append(c)
+    return list(groups.values())
 
 
 def variants_for(db_path: str | Path, seeds: tuple[int, ...] = (1,), cache: Path = CACHE,
