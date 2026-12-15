@@ -31,6 +31,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .compare import results_match, run_query
+from .monitor import step_signals
 from .prompt import extract_sql
 
 CORRECT, RUNS, FAILS = 1.0, 0.1, 0.0
@@ -67,10 +68,16 @@ def _text(completion) -> str:
 
 
 def execution_reward(completions: list, db_path: list[str], gold_sql: list[str], ordered: list[bool],
-                     **_) -> list[float]:
-    """TRL reward function: one reward per completion."""
-    return [score(str(d), g, bool(o), extract_sql(_text(c)))[0]
-            for c, d, g, o in zip(completions, db_path, gold_sql, ordered)]
+                     prompts: list | None = None, log_metric=None, **_) -> list[float]:
+    """TRL reward function: one reward per completion. TRL also passes the prompts and a log_metric
+    callback; the monitor signals (monitor.py) come from the same scoring pass, so no query runs twice."""
+    sqls = [extract_sql(_text(c)) for c in completions]
+    scored = [score(str(d), g, bool(o), s) for s, d, g, o in zip(sqls, db_path, gold_sql, ordered)]
+    if log_metric is not None:
+        groups = [str(p) for p in prompts] if prompts is not None else [""] * len(sqls)
+        for name, value in step_signals(groups, sqls, [st for _, st in scored], list(gold_sql)).items():
+            log_metric(name, value)
+    return [r for r, _ in scored]
 
 
 # --------------------------------------------------------------------------- offline check
