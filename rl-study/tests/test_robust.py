@@ -120,3 +120,30 @@ def test_subset_breaks_foreign_keys_so_it_is_not_a_default(tmp_path):
     default = check_answer(gold, joined, False, variants_for(path, cache=tmp_path / "c"))
     strict = check_answer(gold, joined, False, variants_for(path, cache=tmp_path / "c", kinds=("subset",)))
     assert is_robust(default) and not is_robust(strict)
+
+
+def test_permute_keeps_alternative_keys_paired(tmp_path):
+    path = tmp_path / "players.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE player AS SELECT range AS api_id, 1000 + range AS fifa_id, 'p' || range AS name "
+                    "FROM range(100)")
+        con.execute("CREATE TABLE attrs AS SELECT range % 100 AS api_id, 1000 + range % 100 AS fifa_id, "
+                    "range AS rating FROM range(300)")
+    out = build_variant(path, tmp_path / "p.duckdb", "permute", seed=1)
+    pairs = _rows(out, "SELECT api_id, fifa_id FROM player")
+    assert all(f == a + 1000 for a, f in pairs)  # the two keys still match
+    assert all(f == a + 1000 for a, f in _rows(out, "SELECT api_id, fifa_id FROM attrs"))
+    assert _rows(out, "SELECT name FROM player") != _rows(path, "SELECT name FROM player")
+    gold = "SELECT max(rating) FROM player p JOIN attrs t ON p.api_id = t.api_id WHERE p.name = 'p7'"
+    other_key = "SELECT max(rating) FROM player p JOIN attrs t ON p.fifa_id = t.fifa_id WHERE p.name = 'p7'"
+    assert is_robust(check_answer(gold, other_key, False, variants_for(path, cache=tmp_path / "c")))
+
+
+def test_unrelated_id_columns_are_permuted_separately(tmp_path):
+    path = tmp_path / "u.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE t AS SELECT range % 50 AS user_id, (range * 7) % 30 AS post_id FROM range(1000)")
+    from rl_study.robust import _key_groups
+
+    with duckdb.connect(str(path), read_only=True) as con:
+        assert _key_groups(con, "t", ["user_id", "post_id"]) == [["user_id"], ["post_id"]]
