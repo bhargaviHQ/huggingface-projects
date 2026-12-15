@@ -27,6 +27,8 @@ Status: Day 2 of the plan, the sampling and statistics harness. No results yet.
 - **Uncertainty.** 95% percentile bootstrap over questions (10,000 resamples). Models are compared on the same questions with a paired bootstrap of the per-question differences.
 - **Diversity.** Per question, the number of distinct queries (after normalizing with sqlglot) and of distinct result sets. Sharpening should show up as fewer distinct queries.
 - **Per-question changes.** Category counts with a two-sided Fisher exact test per question, so changes that 16 samples cannot distinguish from noise are not counted as changes.
+- **Right by accident.** An answer can return the gold rows on the question's database by luck: a filter on the wrong column that selects the same rows, a value read off this data, a join that happens to drop nothing. Following the idea of test-suite accuracy (Zhong, Yu and Klein, 2020), every distinct correct answer is run again, with the gold query, on altered copies of its database: rows stored in another order, and each column's values permuted within its table (same values and keys, different rows together). An answer that no longer matches is fragile. A third copy with a fifth of the rows removed is optional, since it breaks foreign keys and so also fails harmless extra joins. On the first 859 Spider questions sampled from the base model, 46 of 2,092 correct samples (2.2%) were fragile, and 13 questions were solved only by fragile answers. Of six fragile answers read, five were right by accident (one used the country code of Pakistan for Kabul, whose region happens to match) and one was not: permuting can repeat a pair of values in a two-column key, so `COUNT(DISTINCT x)` and `COUNT(*)` can differ on the copy.
+- **Along the GRPO run.** The longer GRPO run in duckdb-text2sql pushes a checkpoint every 100 steps. Each is sampled on a fixed subset of 300 questions per set, with run2 as step 0, to see when questions are first solved and whether pass@16 falls while pass@1 rises.
 
 ## Running
 
@@ -40,6 +42,8 @@ uv run python -m rl_study.report results/samples_*.jsonl --baseline base \
 - `--by` splits pass@1 and pass@16 by BIRD difficulty or by database.
 - `--transitions BEFORE:AFTER` sorts every question into newly solved, lost, sharpened, dulled, unchanged or never solved, and counts how many of those changes pass a Fisher exact test (with 16 samples, 0 to 3 correct is still noise; 0 to 5 is not). It also reports how many questions each model solves at least once: if GRPO only sharpens, what it solves is a subset of what run2 already solved.
 - `uv run --group plot python -m rl_study.plot results/samples_*.jsonl --out results/passk.png` draws the pass@k curves, one panel per set, with 95% bands.
+- `uv run python -m rl_study.robust results/samples_<label>_<run_id>.jsonl` checks every correct answer on altered copies of its database (built once under `data/variants/`: about 80 MB for Spider, and about 1.7 GB for BIRD, whose databases are larger) and writes `..._robust.jsonl`; `report --robust` on those files first shows how many correct answers were fragile, then counts only robust ones. About a minute for 859 Spider questions.
+- `uv run python -m rl_study.trajectory results/samples_run2_*.jsonl results/samples_step-*.jsonl --out results/trajectory.png` gives pass@1, pass@4 and pass@16 at each checkpoint, when each question was first solved, the questions solved at step 0 but not at the end, and the transitions between consecutive checkpoints.
 - Every sampled answer has a kind: correct, wrong columns, wrong row count, wrong values, or the error class (unknown column, unknown table, unknown function, GROUP BY, type mismatch, syntax, timeout, not a SELECT).
 
 The statistics, scoring and report code is tested without a GPU: `uv run pytest -q`.
@@ -49,8 +53,8 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | Day | Work | Status |
 |---|---|---|
 | 1 | BIRD dev converted to DuckDB as a second, harder set | Done |
-| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | In progress |
-| 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Planned |
-| 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Planned |
+| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Code done; runs in progress |
+| 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Code done; run planned |
+| 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Code done |
 | 5-6 | The same on Qwen3.5-2B | Planned |
 | 7 | Write-up and release | Planned |
