@@ -35,6 +35,8 @@ from . import sft
 from .reward import execution_reward, score
 
 HUB_REPO = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo"
+# longer runs push every checkpoint here, tagged step-<N>; HUB_REPO keeps the v1.1 adapter on main
+CHECKPOINT_REPO = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo-steps"
 
 
 @dataclass
@@ -54,6 +56,9 @@ class Config:
     lr: float = 1e-5
     beta: float = 0.0               # no KL penalty and no reference model (TRL's default)
     max_steps: int = 0              # 0 = one pass over the selected questions
+    checkpoint_every: int = 0       # push a checkpoint every N steps (0 = none, only the final adapter)
+    checkpoint_repo: str = CHECKPOINT_REPO
+    heldout_questions: int = 300    # Spider validation questions scored greedily at each checkpoint
     fp16: bool = True
     smoke: bool = False
     eval_batch_size: int = 8
@@ -145,8 +150,12 @@ def run_scan(cfg: Config, questions: list[dict], model, tok, log=print) -> list[
 def grpo_args(cfg: Config, out_dir: Path, steps: int, on_gpu: bool):
     from trl import GRPOConfig
 
+    # checkpoints keep the optimizer and scheduler state, so a run can resume in a new Kaggle session;
+    # only the last two stay on local disk, every one is pushed (HubCheckpoints)
+    saving = {"save_strategy": "steps", "save_steps": cfg.checkpoint_every, "save_total_limit": 2} \
+        if cfg.checkpoint_every else {"save_strategy": "no"}
     return GRPOConfig(
-        output_dir=str(out_dir), seed=cfg.seed, report_to="none", save_strategy="no",
+        output_dir=str(out_dir), seed=cfg.seed, report_to="none", **saving,
         logging_steps=1,
         per_device_train_batch_size=cfg.num_generations, gradient_accumulation_steps=cfg.questions_per_step,
         num_generations=cfg.num_generations, max_completion_length=cfg.max_completion_length,
@@ -170,10 +179,73 @@ def update_check(history: list[dict], before: dict, model) -> dict:
             "lora_tensors_changed": changed, "lora_tensors": len(before)}
 
 
+# --------------------------------------------------------------------------- checkpoints
+def step_tag(step: int) -> str:
+    return f"step-{step}"
+
+
+def upload_checkpoint(repo: str, folder: Path, step: int) -> None:
+    """Push a checkpoint folder (adapter, optimizer and scheduler state, trainer_state.json, heldout.json)
+    to the root of `repo` and tag the commit, so `repo@step-<N>` loads the adapter as it was at step N."""
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    api.create_repo(repo, private=True, exist_ok=True)
+    commit = api.upload_folder(repo_id=repo, folder_path=str(folder), commit_message=f"GRPO checkpoint at step {step}")
+    api.create_tag(repo, tag=step_tag(step), revision=commit.oid, exist_ok=True)
+    print(f"pushed {repo}@{step_tag(step)}")
+
+
+def latest_checkpoint(repo: str) -> int | None:
+    """Highest step-<N> tag in the checkpoint repository, or None if there is none."""
+    from huggingface_hub import list_repo_refs
+    from huggingface_hub.errors import RepositoryNotFoundError
+
+    try:
+        tags = [t.name for t in list_repo_refs(repo).tags]
+    except RepositoryNotFoundError:
+        return None
+    steps = [int(t[5:]) for t in tags if t.startswith("step-") and t[5:].isdigit()]
+    return max(steps, default=None)
+
+
+def download_checkpoint(repo: str, step: int, out_dir: Path) -> Path:
+    """The pushed checkpoint as a local folder named the way Trainer expects for resume_from_checkpoint."""
+    from huggingface_hub import snapshot_download
+
+    path = out_dir / f"checkpoint-{step}"
+    snapshot_download(repo, revision=step_tag(step), local_dir=str(path))
+    return path
+
+
+def checkpoint_callback(evaluate=None, upload=None, heldout: list[dict] | None = None):
+    """A TrainerCallback that, after each checkpoint is written, scores the held-out questions (evaluate),
+    adds the result to heldout.json in the checkpoint, and pushes the checkpoint (upload). Either may be None."""
+    from transformers import TrainerCallback
+
+    class HubCheckpoints(TrainerCallback):
+        def __init__(self):
+            self.heldout = list(heldout or [])
+
+        def on_save(self, args, state, control, model=None, **_):
+            folder = Path(args.output_dir) / f"checkpoint-{state.global_step}"
+            if evaluate is not None:
+                was_training = model.training
+                model.eval()
+                self.heldout.append({"step": state.global_step, **evaluate(model, state.global_step)})
+                model.train(was_training)
+            (folder / "heldout.json").write_text(json.dumps(self.heldout, indent=2))
+            if upload is not None:
+                upload(folder, state.global_step)
+
+    return HubCheckpoints()
+
+
 def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path,
-               reward_funcs=None) -> tuple[list[dict], dict]:
+               reward_funcs=None, callbacks=(), resume_from: Path | None = None) -> tuple[list[dict], dict]:
     """Continue training `model` (a trainable PeftModel) with GRPO. Prompts are passed as text already
     run through the chat template, so they are exactly the prompts used in SFT and evaluation.
+    resume_from: a checkpoint folder; the adapter, optimizer, scheduler and step count continue from it.
     Returns the trainer's log history and update_check()."""
     import torch
     from datasets import Dataset
@@ -183,9 +255,10 @@ def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path,
                              "gold_sql": q["gold_sql"], "ordered": q["ordered"]} for q in questions])
     steps = cfg.max_steps or max(1, len(questions) // cfg.questions_per_step)
     trainer = GRPOTrainer(model=model, reward_funcs=reward_funcs or [execution_reward], train_dataset=ds,
-                          args=grpo_args(cfg, out_dir, steps, torch.cuda.is_available()), processing_class=tok)
+                          args=grpo_args(cfg, out_dir, steps, torch.cuda.is_available()), processing_class=tok,
+                          callbacks=list(callbacks))
     before = {n: p.detach().float().clone() for n, p in model.named_parameters() if "lora_" in n}
-    trainer.train()
+    trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)
     model.eval()
     check = update_check(trainer.state.log_history, before, model)
     print(f"steps with finite gradients: {check['finite_grad_steps']} of {check['steps']}; "
@@ -194,16 +267,17 @@ def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path,
 
 
 # --------------------------------------------------------------------------- jobs
-def _push(cfg: Config, paths: list[Path], model=None, tok=None) -> None:
+def _push(cfg: Config, paths: list[Path], model=None, tok=None, repo: str | None = None) -> None:
     from huggingface_hub import create_repo, upload_file
 
-    create_repo(cfg.hub_repo, private=True, exist_ok=True)
+    repo = repo or cfg.hub_repo
+    create_repo(repo, private=True, exist_ok=True)
     if model is not None:
-        model.push_to_hub(cfg.hub_repo, private=True)
-        tok.push_to_hub(cfg.hub_repo, private=True)
+        model.push_to_hub(repo, private=True)
+        tok.push_to_hub(repo, private=True)
     for p in paths:
-        upload_file(path_or_fileobj=str(p), path_in_repo=f"results/{p.name}", repo_id=cfg.hub_repo)
-    print(f"pushed to https://huggingface.co/{cfg.hub_repo} (private)")
+        upload_file(path_or_fileobj=str(p), path_in_repo=f"results/{p.name}", repo_id=repo)
+    print(f"pushed to https://huggingface.co/{repo} (private)")
 
 
 def _spider_and_synth():
@@ -211,16 +285,28 @@ def _spider_and_synth():
     return spider, sft.synth_files()
 
 
-def scan_job(cfg: Config, push: bool) -> dict:
+def read_scans(specs: list[str], cfg: Config) -> list[dict]:
+    """Records of one or more scan files; a question scanned twice keeps its later record."""
+    by_id = {}
+    for spec in specs:
+        for line in _scan_file(spec, cfg).read_text().splitlines():
+            rec = json.loads(line)
+            by_id[rec["id"]] = rec
+    return list(by_id.values())
+
+
+def scan_job(cfg: Config, push: bool, skip: list[str] = ()) -> dict:
+    """skip: earlier scan files; their questions are left out, so a new scan adds different questions."""
     spider, synth_dir = _spider_and_synth()
-    pool = question_pool(spider["train"], spider["databases"], synth_dir)
+    done = {r["id"] for r in read_scans(list(skip), cfg)}
+    pool = [q for q in question_pool(spider["train"], spider["databases"], synth_dir) if q["id"] not in done]
     questions = sample_questions(pool, 16 if cfg.smoke else cfg.scan_questions, cfg.seed)
     model, tok = load_with_adapter(cfg, trainable=False)
     t0 = time.time()
     records = run_scan(cfg, questions, model, tok)
     seconds = time.time() - t0
     run_id = time.strftime("%Y%m%d-%H%M%S") + ("-smoke" if cfg.smoke else "")
-    summary = {"run_id": run_id, "config": asdict(cfg), "seconds": round(seconds),
+    summary = {"run_id": run_id, "config": asdict(cfg), "skipped_scans": list(skip), "seconds": round(seconds),
                "seconds_per_question": round(seconds / len(records), 2), "summary": scan_summary(records)}
     sft.RESULTS.mkdir(exist_ok=True)
     scan_path, summary_path = sft.RESULTS / f"grpo_scan_{run_id}.jsonl", sft.RESULTS / f"grpo_scan_{run_id}.json"
@@ -243,19 +329,26 @@ def _scan_file(spec: str, cfg: Config) -> Path:
     return Path(hf_hub_download(cfg.hub_repo, f"results/{p.name}"))
 
 
-def train_job(cfg: Config, scan_spec: str, push: bool) -> dict:
+def heldout_accuracy(records: list[dict], ids: set[str]) -> dict:
+    """Held-out accuracy from evaluation records, for the questions in ids."""
+    recs = [r for r in records if r["set"] == "spider_val" and r["id"] in ids]
+    return {"heldout/spider_val": round(100 * sum(r["correct"] for r in recs) / len(recs), 1)}
+
+
+def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = False) -> dict:
     import torch
 
     random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
     spider, synth_dir = _spider_and_synth()
     pool = {q["id"]: q for q in question_pool(spider["train"], spider["databases"], synth_dir)}
-    scan = [json.loads(line) for line in _scan_file(scan_spec, cfg).read_text().splitlines()]
+    scan = read_scans(scan_specs, cfg)
     questions = [pool[i] for i in mixed(scan)]
     if cfg.smoke:
         # enough steps for the fp16 gradient scaler to settle, so the smoke test shows whether training
         # actually updates the adapter (see update_check)
         questions, cfg.max_steps = questions[:24], 6
+        cfg.checkpoint_every = 3 if cfg.checkpoint_every else 0
     print(f"GRPO questions: {len(questions)} of {len(scan)} scanned (mixed results)")
 
     ecfg = sft.Config(smoke=cfg.smoke, eval_batch_size=cfg.eval_batch_size, max_new_tokens=cfg.max_new_tokens)
@@ -263,32 +356,69 @@ def train_job(cfg: Config, scan_spec: str, push: bool) -> dict:
     model, tok = load_with_adapter(cfg, trainable=True)
     model.print_trainable_parameters()
     label = cfg.start_adapter
-    before = sft.evaluate_model(model, tok, sets, ecfg, label)
-
     run_id = time.strftime("%Y%m%d-%H%M%S") + ("-smoke" if cfg.smoke else "")
     out_dir = sft.WORK / f"grpo-{run_id}"
+
+    resume_from = None
+    if resume:
+        step = latest_checkpoint(cfg.checkpoint_repo)
+        if step is None:
+            raise SystemExit(f"--resume: no step-<N> tag in {cfg.checkpoint_repo}")
+        resume_from = download_checkpoint(cfg.checkpoint_repo, step, out_dir)
+        print(f"resuming from {cfg.checkpoint_repo}@{step_tag(step)}")
+    # a resumed run was already scored before training, in its first session
+    before = None if resume_from else sft.evaluate_model(model, tok, sets, ecfg, label)
+
+    callbacks = []
+    if cfg.checkpoint_every:
+        held_set = random.Random(cfg.seed).sample(sets["spider_val"], min(cfg.heldout_questions, len(sets["spider_val"])))
+        held_ids = {ex["id"] for ex in held_set}
+
+        def evaluate(m, step):
+            return heldout_accuracy(sft.evaluate_model(m, tok, {"spider_val": held_set}, ecfg, f"step {step}")["records"],
+                                    held_ids)
+
+        if resume_from:
+            path = resume_from / "heldout.json"
+            heldout = json.loads(path.read_text()) if path.exists() else []
+        else:
+            heldout = [{"step": 0, **heldout_accuracy(before["records"], held_ids)}]
+
+        def upload(folder, step):
+            upload_checkpoint(cfg.checkpoint_repo, folder, step)
+
+        callbacks.append(checkpoint_callback(evaluate, upload if push and not cfg.smoke else None, heldout))
+
     t0 = time.time()
-    history, check = grpo_train(cfg, model, tok, questions, out_dir)
+    history, check = grpo_train(cfg, model, tok, questions, out_dir, callbacks=callbacks, resume_from=resume_from)
     train_seconds = round(time.time() - t0)
     after = sft.evaluate_model(model, tok, sets, ecfg, "grpo")
 
     model.save_pretrained(out_dir / "adapter")
     tok.save_pretrained(out_dir / "adapter")
-    result = {"run_id": run_id, "config": asdict(cfg), "scan": scan_spec, "train_questions": len(questions),
+    heldout = callbacks[0].heldout if callbacks else []
+    result = {"run_id": run_id, "config": asdict(cfg), "scan": scan_specs, "train_questions": len(questions),
+              "resumed_from": step_tag(step) if resume_from else None, "heldout": heldout,
               "train_seconds": train_seconds, "update_check": check, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available()
-              else "cpu", "history": history, "before": before["summary"], "after": after["summary"]}
+              else "cpu", "history": history, "before": before["summary"] if before else None,
+              "after": after["summary"]}
     sft.RESULTS.mkdir(exist_ok=True)
     res_path, pred_path = sft.RESULTS / f"grpo_{run_id}.json", sft.RESULTS / f"grpo_{run_id}_predictions.jsonl"
     res_path.write_text(json.dumps(result, indent=2, default=str))
     with open(pred_path, "w") as f:
         for which, res in ((label, before), ("grpo", after)):
-            for rec in res["records"]:
+            for rec in res["records"] if res else []:
                 f.write(json.dumps({"model": which, **rec}) + "\n")
     print(f"\n{'set':<12}{'before':>10}{'after':>10}")
-    for name in result["before"]:
-        print(f"{name:<12}{result['before'][name]['execution_accuracy']:>9}%{result['after'][name]['execution_accuracy']:>9}%")
+    for name in result["after"]:
+        b = f"{result['before'][name]['execution_accuracy']}%" if before else "-"
+        print(f"{name:<12}{b:>10}{result['after'][name]['execution_accuracy']:>9}%")
     if push and not cfg.smoke:
-        _push(cfg, [res_path, pred_path], model, tok)
+        if cfg.checkpoint_every:
+            # the adapter is already in the checkpoint repository, tagged with its last step
+            _push(cfg, [res_path, pred_path], repo=cfg.checkpoint_repo)
+        else:
+            _push(cfg, [res_path, pred_path], model, tok)
     return result
 
 
@@ -298,22 +428,35 @@ def main() -> None:
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("job", choices=("scan", "train"))
-    ap.add_argument("--scan", help="scan file (train job): a local path or a results/ file name in the Hub repo")
+    ap.add_argument("--scan", action="append", default=[],
+                    help="train: scan file, a local path or a results/ file name in the Hub repo (repeatable)")
+    ap.add_argument("--skip", action="append", default=[],
+                    help="scan: leave out the questions of this earlier scan file (repeatable)")
+    ap.add_argument("--seed", type=int, default=Config.seed)
     ap.add_argument("--smoke", action="store_true", help="a few questions and 2 GRPO steps, to check the setup")
     ap.add_argument("--push", action="store_true", help="upload results (and the adapter) to the Hub, private")
     ap.add_argument("--questions", type=int, default=Config.scan_questions, help="scan: questions to sample")
-    ap.add_argument("--max-steps", type=int, default=0, help="train: optimizer steps (0 = one pass)")
+    ap.add_argument("--max-steps", type=int, default=0,
+                    help="train: optimizer steps (0 = one pass; more than one pass repeats the questions)")
+    ap.add_argument("--checkpoint-every", type=int, default=0,
+                    help=f"train: push a checkpoint every N steps to {CHECKPOINT_REPO}, tagged step-<N>")
+    ap.add_argument("--heldout", type=int, default=Config.heldout_questions,
+                    help="train: Spider validation questions scored at each checkpoint")
+    ap.add_argument("--resume", action="store_true", help="train: continue from the latest pushed checkpoint")
     ap.add_argument("--lr", type=float, default=Config.lr)
     ap.add_argument("--no-fp16", action="store_true")
     args = ap.parse_args()
     cfg = Config(scan_questions=args.questions, max_steps=args.max_steps, lr=args.lr, fp16=not args.no_fp16,
-                 smoke=args.smoke)
+                 smoke=args.smoke, seed=args.seed, checkpoint_every=args.checkpoint_every,
+                 heldout_questions=args.heldout)
     if args.job == "scan":
-        scan_job(cfg, args.push)
+        scan_job(cfg, args.push, args.skip)
     else:
         if not args.scan:
             ap.error("train needs --scan")
-        train_job(cfg, args.scan, args.push)
+        if args.resume and not args.checkpoint_every:
+            ap.error("--resume needs --checkpoint-every (the same value as the first session)")
+        train_job(cfg, args.scan, args.push, args.resume)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import duckdb
+import pytest
 
 from text2sql.grpo import mixed, question_pool, sample_questions, scan_summary
 
@@ -48,8 +49,51 @@ def test_main_uses_one_gpu(monkeypatch):
 
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setattr("sys.argv", ["grpo", "scan", "--smoke"])
-    monkeypatch.setattr(grpo, "scan_job", lambda cfg, push: None)
+    monkeypatch.setattr(grpo, "scan_job", lambda cfg, push, skip: None)
     grpo.main()
     import os
 
     assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+
+
+def test_read_scans_merges_files_and_keeps_the_later_record(tmp_path):
+    import json
+
+    from text2sql.grpo import Config, read_scans
+
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    a.write_text("".join(json.dumps(_rec(i, "spider", 3)) + "\n" for i in ("x", "y")))
+    b.write_text(json.dumps(_rec("y", "spider", 8)) + "\n" + json.dumps(_rec("z", "spider", 1)) + "\n")
+    recs = read_scans([str(a), str(b)], Config())
+    assert {r["id"]: r["n_correct"] for r in recs} == {"x": 3, "y": 8, "z": 1}
+    assert mixed(recs) == ["x", "z"]
+
+
+def test_heldout_accuracy_counts_only_the_heldout_questions():
+    from text2sql.grpo import heldout_accuracy
+
+    records = [{"set": "spider_val", "id": "a", "correct": True}, {"set": "spider_val", "id": "b", "correct": False},
+               {"set": "spider_val", "id": "c", "correct": True}, {"set": "synth_val", "id": "a", "correct": False}]
+    assert heldout_accuracy(records, {"a", "b"}) == {"heldout/spider_val": 50.0}
+
+
+def test_cli_passes_checkpoint_options(monkeypatch):
+    from text2sql import grpo
+
+    seen = {}
+    monkeypatch.setattr(grpo, "train_job", lambda cfg, scans, push, resume: seen.update(cfg=cfg, scans=scans,
+                                                                                         resume=resume))
+    monkeypatch.setattr("sys.argv", ["grpo", "train", "--scan", "a.jsonl", "--scan", "b.jsonl",
+                                     "--max-steps", "600", "--checkpoint-every", "100", "--resume"])
+    grpo.main()
+    assert seen["scans"] == ["a.jsonl", "b.jsonl"] and seen["resume"]
+    assert (seen["cfg"].max_steps, seen["cfg"].checkpoint_every) == (600, 100)
+    assert seen["cfg"].checkpoint_repo != grpo.HUB_REPO
+
+
+def test_cli_refuses_resume_without_checkpoints(monkeypatch):
+    from text2sql import grpo
+
+    monkeypatch.setattr("sys.argv", ["grpo", "train", "--scan", "a.jsonl", "--resume"])
+    with pytest.raises(SystemExit):
+        grpo.main()
