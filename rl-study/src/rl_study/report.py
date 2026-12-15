@@ -7,6 +7,9 @@
 prints, per set, pass@k for every model with a 95% bootstrap interval, then each model minus the
 baseline on the same questions (paired bootstrap). The question the study asks is visible in the
 shape: GRPO that only sharpens gains at pass@1 and loses or ties at large k.
+
+With --robust, the files are the *_robust.jsonl files from rl_study.robust: the report first shows how
+many correct answers were right by accident, then counts only robust answers as correct everywhere.
 """
 
 from __future__ import annotations
@@ -65,6 +68,29 @@ def load(paths: list[Path]) -> dict[str, list[dict]]:
             r = json.loads(line)
             by_label[r["label"]][(r["set"], r["id"])] = r
     return {label: list(rs.values()) for label, rs in by_label.items()}
+
+
+def use_robust(models: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """The same records with n_correct counting only answers that stayed correct on the altered copies."""
+    missing = sorted({m for m, rs in models.items() for r in rs if "n_correct_robust" not in r})
+    if missing:
+        raise ValueError(f"no robustness check in the files of {missing}; run python -m rl_study.robust first")
+    return {m: [{**r, "n_correct": r["n_correct_robust"]} for r in rs] for m, rs in models.items()}
+
+
+def robustness_table(models: dict[str, list[dict]]) -> str:
+    """Per model and set: correct samples, how many were right by accident, and questions that only
+    accidental answers solved (solved at k=16 before the check, not after)."""
+    lines = [f"{'model':<10}{'set':<12}{'correct':>9}{'fragile':>9}{'share':>8}{'questions lost':>16}"]
+    for m, rs in models.items():
+        for name in sorted({r["set"] for r in rs}):
+            sub = [r for r in rs if r["set"] == name]
+            correct = sum(r["n_correct"] for r in sub)
+            fragile = correct - sum(r["n_correct_robust"] for r in sub)
+            lost = sum(r["n_correct"] > 0 and r["n_correct_robust"] == 0 for r in sub)
+            share = f"{fragile / correct:.1%}" if correct else "-"
+            lines.append(f"{m:<10}{name:<12}{correct:>9}{fragile:>9}{share:>8}{lost:>16}")
+    return "Right by accident (correct samples that fail on altered copies of the database)\n" + "\n".join(lines)
 
 
 def aligned(models: dict[str, list[dict]], name: str) -> tuple[list[str], dict[str, dict[str, dict]]]:
@@ -146,8 +172,17 @@ def main() -> None:
                     help="also break pass@1 and pass@16 down by this field (repeatable)")
     ap.add_argument("--transitions", action="append", default=[], metavar="BEFORE:AFTER",
                     help="per-question changes between two models, e.g. run2:grpo (repeatable)")
+    ap.add_argument("--robust", action="store_true",
+                    help="count only answers that stayed correct on altered databases (*_robust.jsonl files)")
     args = ap.parse_args()
     models = load(args.files)
+    if args.robust:
+        try:
+            robust = use_robust(models)
+        except ValueError as e:
+            ap.error(str(e))
+        print(robustness_table(models) + "\n")
+        models = robust
     named = [args.baseline] + [m for pair in args.transitions for m in pair.split(":")]
     unknown = [m for m in named if m not in models]
     if unknown or any(pair.count(":") != 1 for pair in args.transitions):

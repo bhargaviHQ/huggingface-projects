@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "duckdb-text2sql",
+    "huggingface-hub>=1.0",
     "numpy>=2.0",
 ]
 

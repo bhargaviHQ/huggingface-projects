@@ -57,3 +57,19 @@ def test_breakdown_table_groups_questions():
     assert "| simple | 2 | 25.0% | 50.0% | 50.0% | 50.0% |" in table
     assert "| challenging | 1 | 0.0% | 0.0% | 6.2% | 100.0% |" in table
     assert breakdown_table({"base": base, "grpo": grpo}, "db") == ""  # one group: nothing to break down
+
+
+def test_robust_counts_replace_n_correct_and_the_table_counts_lost_questions():
+    import pytest
+
+    from rl_study.report import robustness_table, use_robust
+
+    recs = [{**rec("m", "a", 4, n=16), "n_correct_robust": 4},
+            {**rec("m", "b", 2, n=16), "n_correct_robust": 0},
+            {**rec("m", "c", 0, n=16), "n_correct_robust": 0}]
+    robust = use_robust({"m": recs})
+    assert [r["n_correct"] for r in robust["m"]] == [4, 0, 0]
+    row = robustness_table({"m": recs}).splitlines()[-1].split()
+    assert row == ["m", "spider_val", "6", "2", "33.3%", "1"]
+    with pytest.raises(ValueError, match="rl_study.robust"):
+        use_robust({"m": [rec("m", "a", 4, n=16)]})
