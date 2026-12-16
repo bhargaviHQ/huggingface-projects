@@ -4,7 +4,7 @@ Does reinforcement learning teach a small text-to-SQL model to write queries it 
 
 The [duckdb-text2sql](../duckdb-text2sql/) GRPO adapter raised greedy accuracy on Spider-DuckDB validation from 66.0% to 68.4%. Greedy accuracy cannot tell the two explanations apart. pass@k can: if GRPO only sharpens, the GRPO model wins at pass@1 and the model it started from catches up or wins at large k, because sampling enough answers from the starting model already finds what GRPO made likely. This is the test Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") ran on math and code; here it runs on text-to-SQL with execution-verified answers.
 
-Status: Day 2 of the plan, the sampling and statistics harness. No results yet.
+Status: the code for Days 1 to 6 is written; the pass@k sampling runs on Kaggle are not finished, so there are no pass@k results yet. The greedy results below are final.
 
 ## Models and sets
 
@@ -13,6 +13,7 @@ Status: Day 2 of the plan, the sampling and statistics harness. No results yet.
 | base | Qwen3.5-0.8B, no fine-tuning |
 | run2 | LoRA SFT on Spider-DuckDB and DuckDB-specific examples ([adapter](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora), tag `run2`) |
 | grpo | run2 continued with GRPO and an execution reward ([adapter](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo), v1.1) |
+| base-2b, run2-2b, grpo-2b | The same three stages on Qwen3.5-2B: the run 2 SFT recipe, then GRPO from that adapter (planned; private until the runs finish) |
 
 | Set | Questions | Notes |
 |---|---|---|
@@ -28,6 +29,7 @@ Status: Day 2 of the plan, the sampling and statistics harness. No results yet.
 - **Diversity.** Per question, the number of distinct queries (after normalizing with sqlglot) and of distinct result sets. Sharpening should show up as fewer distinct queries.
 - **Per-question changes.** Category counts with a two-sided Fisher exact test per question, so changes that 16 samples cannot distinguish from noise are not counted as changes.
 - **Right by accident.** An answer can return the gold rows on the question's database by luck: a filter on the wrong column that selects the same rows, a value read off this data, a join that happens to drop nothing. Following the idea of test-suite accuracy (Zhong, Yu and Klein, 2020), every distinct correct answer is run again, with the gold query, on altered copies of its database: rows stored in another order, and each column's values permuted within its table (same values and keys, different rows together). Id-like columns whose values correspond one to one, such as a player's id and FIFA id, are permuted together, so a join on either still finds the same rows; without that, BIRD answers joining on the other id were flagged. An answer that no longer matches is fragile. A third copy with a fifth of the rows removed is optional, since it breaks foreign keys and so also fails harmless extra joins. On the first 859 Spider questions sampled from the base model, 42 of 2,092 correct samples (2.0%) were fragile, and 12 questions were solved only by fragile answers. Of six fragile answers read, five were right by accident (one used the country code of Pakistan for Kabul, whose region happens to match) and one was not: permuting can repeat a pair of values in a two-column key, so `COUNT(DISTINCT x)` and `COUNT(*)` can differ on the copy.
+- **Across sizes.** The effect of GRPO is grpo minus run2 in pass@k, per question, at each k. It is measured at 0.8B and at 2B on the same questions, each with a paired bootstrap interval, and the two are compared with a bootstrap of the per-question difference between them. The summary per size is the first k at which the gain is gone. If RL only sharpens, that k is small at both sizes; if the larger model gains at every k, RL may be finding answers it could not sample before.
 - **Along the GRPO run.** The longer GRPO run in duckdb-text2sql pushes a checkpoint every 100 steps. Each is sampled on a fixed subset of 300 questions per set, with run2 as step 0, to see when questions are first solved and whether pass@16 falls while pass@1 rises.
 
 ## Do GRPO's greedy gains survive the check?
@@ -56,7 +58,8 @@ uv run python -m rl_study.report results/samples_*.jsonl --baseline base \
 
 - `--by` splits pass@1 and pass@16 by BIRD difficulty or by database.
 - `--transitions BEFORE:AFTER` sorts every question into newly solved, lost, sharpened, dulled, unchanged or never solved, and counts how many of those changes pass a Fisher exact test (with 16 samples, 0 to 3 correct is still noise; 0 to 5 is not). It also reports how many questions each model solves at least once: if GRPO only sharpens, what it solves is a subset of what run2 already solved.
-- `uv run --group plot python -m rl_study.plot results/samples_*.jsonl --out results/passk.png` draws the pass@k curves, one panel per set, with 95% bands.
+- `uv run --group plot python -m rl_study.plot results/samples_*.jsonl --out results/passk.png` draws the pass@k curves, one panel per set, with 95% bands. With 2B runs in the files, each size gets its own row of panels on a shared y axis; a stage keeps its color at both sizes and the 2B lines are dashed.
+- `uv run python -m rl_study.sizes results/samples_*.jsonl --effect 0.8B=run2:grpo --effect 2B=run2-2b:grpo-2b --json results/sizes.json` gives the effect of GRPO at each size and k, and 2B minus 0.8B, on the questions all four models answered. Add `--effect SFT-0.8B=base:run2` and so on to compare SFT the same way.
 - `uv run python -m rl_study.robust results/samples_<label>_<run_id>.jsonl` checks every correct answer on altered copies of its database (built once under `data/variants/`: about 80 MB for Spider, and about 1.7 GB for BIRD, whose databases are larger) and writes `..._robust.jsonl`; `report --robust` on those files first shows how many correct answers were fragile, then counts only robust ones. About a minute for 859 Spider questions.
 - `uv run python -m rl_study.greedy --hub` runs the check on duckdb-text2sql's greedy predictions (above); it also takes local `*_predictions.jsonl` files.
 - `uv run python -m rl_study.trajectory results/samples_run2_*.jsonl results/samples_step-*.jsonl --out results/trajectory.png` gives pass@1, pass@4 and pass@16 at each checkpoint, when each question was first solved, the questions solved at step 0 but not at the end, and the transitions between consecutive checkpoints.
@@ -72,5 +75,5 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Code done; runs in progress |
 | 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Code done; run planned |
 | 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Code done |
-| 5-6 | The same on Qwen3.5-2B | Planned |
+| 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
 | 7 | Write-up and release | Planned |
