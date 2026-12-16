@@ -15,6 +15,8 @@ Run:
     python -m text2sql.sft             # full run
     python -m text2sql.sft --push      # also upload the adapter and results to the Hub (needs HF_TOKEN)
     python -m text2sql.sft --push --compare-adapter bhargavis/duckdb-text2sql-qwen3.5-0.8b-lora@run1
+    python -m text2sql.sft --push --model-id Qwen/Qwen3.5-2B --hub-repo bhargavis/duckdb-text2sql-qwen3.5-2b-lora \
+        --batch-size 2 --grad-accum 8     # the run 2 recipe on the 2B model, same effective batch of 16
 
 torch, transformers and peft are imported inside functions, so the rest of the package does not
 need them (install with `pip install -e ".[train]"`).
@@ -443,11 +445,15 @@ def main() -> None:
     ap.add_argument("--synth-repeat", type=int, default=Config.synth_repeat)
     ap.add_argument("--no-fp16", action="store_true", help="train in fp32 (slower; use if loss is not finite)")
     ap.add_argument("--hub-repo", default=Config.hub_repo)
+    ap.add_argument("--batch-size", type=int, default=Config.batch_size,
+                    help="examples per forward pass; lower it (and raise --grad-accum) if a larger model runs out of memory")
+    ap.add_argument("--grad-accum", type=int, default=Config.grad_accum)
     ap.add_argument("--compare-adapter", action="append", default=[], metavar="REPO@REVISION",
                     help="score an existing adapter on the same questions before training (repeatable)")
     args = ap.parse_args()
     cfg = Config(model_id=args.model_id, epochs=args.epochs, lr=args.lr, synth_repeat=args.synth_repeat,
                  fp16=not args.no_fp16, smoke=args.smoke, hub_repo=args.hub_repo,
+                 batch_size=args.batch_size, grad_accum=args.grad_accum,
                  compare_adapters=tuple(args.compare_adapter))
     run(cfg, push=args.push)
 
