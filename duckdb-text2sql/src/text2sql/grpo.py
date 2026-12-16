@@ -17,6 +17,13 @@ Two jobs, each on one GPU (the Kaggle notebook notebooks/kaggle_grpo.ipynb runs 
         mixed (some samples right, some wrong). Scores run 2 and the new adapter on the same
         evaluation sets as phase 2, before and after training, in the same session.
 
+The 2B replication passes the model and repos explicitly:
+
+    python -m text2sql.grpo scan --push --model-id Qwen/Qwen3.5-2B \
+        --start-adapter bhargavis/duckdb-text2sql-qwen3.5-2b-lora \
+        --hub-repo bhargavis/duckdb-text2sql-qwen3.5-2b-grpo \
+        --checkpoint-repo bhargavis/duckdb-text2sql-qwen3.5-2b-grpo-steps
+
 torch, transformers, peft and trl are imported inside functions, like in sft.py.
 """
 
@@ -53,6 +60,7 @@ class Config:
     temperature: float = 1.0
     max_completion_length: int = 256
     questions_per_step: int = 4     # 4 x 8 = 32 completions per optimizer step
+    micro_batch: int = 0            # completions per forward pass (0 = num_generations)
     lr: float = 1e-5
     beta: float = 0.0               # no KL penalty and no reference model (TRL's default)
     max_steps: int = 0              # 0 = one pass over the selected questions
@@ -154,10 +162,16 @@ def grpo_args(cfg: Config, out_dir: Path, steps: int, on_gpu: bool):
     # only the last two stay on local disk, every one is pushed (HubCheckpoints)
     saving = {"save_strategy": "steps", "save_steps": cfg.checkpoint_every, "save_total_limit": 2} \
         if cfg.checkpoint_every else {"save_strategy": "no"}
+    total = cfg.questions_per_step * cfg.num_generations
+    micro = cfg.micro_batch or cfg.num_generations
+    if total % micro:
+        raise ValueError(f"micro batch {micro} must divide {total} completions per step")
     return GRPOConfig(
         output_dir=str(out_dir), seed=cfg.seed, report_to="none", **saving,
         logging_steps=1,
-        per_device_train_batch_size=cfg.num_generations, gradient_accumulation_steps=cfg.questions_per_step,
+        # the effective batch stays questions_per_step x num_generations completions; a smaller
+        # micro_batch only splits it into more forward passes (for larger models on a T4)
+        per_device_train_batch_size=micro, gradient_accumulation_steps=total // micro,
         num_generations=cfg.num_generations, max_completion_length=cfg.max_completion_length,
         temperature=cfg.temperature, top_p=1.0, beta=cfg.beta,
         learning_rate=cfg.lr, lr_scheduler_type="constant_with_warmup", warmup_steps=min(10, steps // 10),
@@ -424,7 +438,7 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
 
 def main() -> None:
     # Kaggle's T4 x2 shows two GPUs; transformers' Trainer then wraps the model in nn.DataParallel,
-    # which GRPOTrainer refuses. One GPU is enough for a 0.8B model. Set before torch sees CUDA.
+    # which GRPOTrainer refuses. One GPU is enough for the 0.8B and 2B models. Set before torch sees CUDA.
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("job", choices=("scan", "train"))
@@ -439,16 +453,24 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=0,
                     help="train: optimizer steps (0 = one pass; more than one pass repeats the questions)")
     ap.add_argument("--checkpoint-every", type=int, default=0,
-                    help=f"train: push a checkpoint every N steps to {CHECKPOINT_REPO}, tagged step-<N>")
+                    help="train: push a checkpoint every N steps to --checkpoint-repo, tagged step-<N>")
     ap.add_argument("--heldout", type=int, default=Config.heldout_questions,
                     help="train: Spider validation questions scored at each checkpoint")
     ap.add_argument("--resume", action="store_true", help="train: continue from the latest pushed checkpoint")
     ap.add_argument("--lr", type=float, default=Config.lr)
     ap.add_argument("--no-fp16", action="store_true")
+    ap.add_argument("--model-id", default=Config.model_id)
+    ap.add_argument("--start-adapter", default=Config.start_adapter, metavar="REPO[@REVISION]",
+                    help="the SFT adapter GRPO continues from")
+    ap.add_argument("--hub-repo", default=HUB_REPO, help="where --push sends results and the adapter")
+    ap.add_argument("--checkpoint-repo", default=CHECKPOINT_REPO)
+    ap.add_argument("--micro-batch", type=int, default=0,
+                    help="train: completions per forward pass (default: one question's group); lower for a larger model")
     args = ap.parse_args()
     cfg = Config(scan_questions=args.questions, max_steps=args.max_steps, lr=args.lr, fp16=not args.no_fp16,
                  smoke=args.smoke, seed=args.seed, checkpoint_every=args.checkpoint_every,
-                 heldout_questions=args.heldout)
+                 heldout_questions=args.heldout, model_id=args.model_id, start_adapter=args.start_adapter,
+                 hub_repo=args.hub_repo, checkpoint_repo=args.checkpoint_repo, micro_batch=args.micro_batch)
     if args.job == "scan":
         scan_job(cfg, args.push, args.skip)
     else:

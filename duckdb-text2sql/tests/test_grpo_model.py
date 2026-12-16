@@ -76,6 +76,27 @@ def test_grpo_passes_the_dataset_columns_to_the_reward(tok, tiny, questions, tmp
     assert dbs == {questions[0]["db_path"]} and golds == {"SELECT count(*) FROM singer"} and ordered == {False}
 
 
+def test_micro_batch_keeps_the_completions_per_step(tok, tiny, questions, tmp_path):
+    from dataclasses import replace
+
+    cfg = replace(CFG, micro_batch=2)
+    args = grpo.grpo_args(cfg, tmp_path / "out", steps=2, on_gpu=False)
+    assert args.per_device_train_batch_size == 2
+    assert args.per_device_train_batch_size * args.gradient_accumulation_steps == 8
+    with pytest.raises(ValueError):
+        grpo.grpo_args(replace(CFG, micro_batch=3), tmp_path / "out", steps=2, on_gpu=False)
+
+    seen = []
+
+    def spy(completions, **_):
+        seen.append(len(completions))
+        return [-float(len(c)) for c in completions]
+
+    _, check = grpo.grpo_train(cfg, _lora(tiny), tok, questions, tmp_path / "out", reward_funcs=[spy])
+    assert check["steps"] == cfg.max_steps
+    assert sum(seen) == cfg.max_steps * cfg.questions_per_step * cfg.num_generations
+
+
 def test_update_check_counts_skipped_steps(tok, tiny):
     model = _lora(tiny)
     before = {n: p.detach().float().clone() for n, p in model.named_parameters() if "lora_" in n}
