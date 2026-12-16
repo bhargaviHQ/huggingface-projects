@@ -49,7 +49,7 @@ duckdb-text2sql reported GRPO (v1.1) gains over run2 with greedy decoding, each 
 
 ## Running
 
-Sampling needs a GPU; the notebook [`notebooks/kaggle_passk.ipynb`](notebooks/kaggle_passk.ipynb) runs one model per session on a Kaggle T4 and uploads the samples to a private dataset repository. Then, locally:
+Sampling needs a GPU; the notebook [`notebooks/kaggle_passk.ipynb`](notebooks/kaggle_passk.ipynb) runs one model per session on a Kaggle T4 and uploads the samples to a private dataset repository. Progress is uploaded every 20 minutes while a run goes, and `--resume-hub` continues an unfinished run, so a session that ends early costs at most 20 minutes of sampling. Then, locally:
 
 ```bash
 uv run python -m rl_study.report results/samples_*.jsonl --baseline base \

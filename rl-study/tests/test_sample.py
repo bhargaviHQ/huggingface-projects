@@ -2,7 +2,13 @@ import json
 
 import pytest
 
-from rl_study.sample import done_ids, label_for, parse_args
+from rl_study.sample import (
+    PartialPusher,
+    done_ids,
+    label_for,
+    latest_partial,
+    parse_args,
+)
 
 
 def test_label_for():
@@ -17,6 +23,36 @@ def test_parse_args_defaults_and_set_check():
     assert parse_args(["--model", "base", "--sets", "bird_hint"]).sets == ["bird_hint"]
     with pytest.raises(SystemExit):
         parse_args(["--model", "base", "--sets", "spider_train"])
+
+
+def test_partial_pusher_uploads_at_most_every_n_minutes():
+    now, sent = [0.0], []
+    p = PartialPusher(20, sent.append, clock=lambda: now[0])
+    assert not p.maybe("f")
+    now[0] = 19 * 60
+    assert not p.maybe("f")
+    now[0] = 20 * 60
+    assert p.maybe("f") and sent == ["f"]
+    now[0] = 30 * 60
+    assert not p.maybe("f")  # the interval restarts at the last upload
+    off = PartialPusher(0, sent.append, clock=lambda: 1e9)
+    assert not off.maybe("f") and sent == ["f"]
+
+
+def test_latest_partial_picks_the_newest_file_of_the_label():
+    files = ["partial/samples_base_20261214-013814.jsonl", "partial/samples_base_20261215-141737.jsonl",
+             "partial/samples_base_20261216-000000-smoke.jsonl", "partial/samples_base-2b_20261217-000000.jsonl",
+             "partial/samples_base_20261214-013814_robust.jsonl", "samples/samples_base_20261218-000000.jsonl",
+             "partial/samples_run2_20261219-000000.jsonl"]
+    assert latest_partial(files, "base") == "partial/samples_base_20261215-141737.jsonl"
+    assert latest_partial(files, "base-2b") == "partial/samples_base-2b_20261217-000000.jsonl"
+    assert latest_partial(files, "grpo") is None
+
+
+def test_resume_options_exclude_each_other():
+    assert parse_args(["--model", "base", "--push"]).push_minutes == 20.0
+    with pytest.raises(SystemExit):
+        parse_args(["--model", "base", "--resume", "x.jsonl", "--resume-hub"])
 
 
 def test_done_ids(tmp_path):
@@ -72,3 +108,70 @@ def test_run_end_to_end_with_a_fake_model(tmp_path, monkeypatch):
     out.write_text(out.read_text().splitlines()[0] + "\n")
     sample.run(parse_args(["--model", "base", "--sets", "bird_hint", "--k", "4", "--resume", str(out)]))
     assert [json.loads(line)["id"] for line in out.read_text().splitlines()] == ["q0", "q1", "q2"]
+
+
+def test_cancelled_run_resumes_from_the_hub_and_cleans_up(tmp_path, monkeypatch):
+    """A run that ended early left partial/ on the Hub; --resume-hub continues it, progress is uploaded
+    while it runs, and at the end the file goes to samples/ and the partial copy is deleted."""
+    import sys
+    import types
+
+    import duckdb
+    import huggingface_hub
+    from text2sql import grpo, sft
+
+    from rl_study import sample
+
+    db = tmp_path / "t.duckdb"
+    with duckdb.connect(str(db)) as con:
+        con.execute("CREATE TABLE t AS SELECT * FROM range(5) r(x)")
+    exs = [{"id": f"q{i}", "db": "t", "db_path": str(db), "schema": "S", "question": f"Q{i}",
+            "gold_sql": "SELECT 1", "ordered": False, "difficulty": "simple"} for i in range(5)]
+    results = tmp_path / "results"
+    results.mkdir()
+    started = results / "samples_base_20261215-141737.jsonl"
+    started.write_text(json.dumps({"set": "spider_val", "id": "q0", "label": "base"}) + "\n")
+
+    hub = {f"partial/{started.name}": started.read_text()}
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(
+        manual_seed=lambda s: None, cuda=types.SimpleNamespace(is_available=lambda: False)))
+    monkeypatch.setattr(sample, "RESULTS", results)
+    monkeypatch.setattr(sample, "load", lambda spec, base: (None, None))
+    monkeypatch.setattr(sample, "load_set", lambda name: exs)
+    monkeypatch.setattr(sample, "summarize", lambda records: {})
+    monkeypatch.setattr(sample, "score_samples", lambda ex, sqls, timeout: {"n": len(sqls), "n_correct": 0})
+    monkeypatch.setattr(sft, "prompt_text", lambda tok, schema, q, ev="": q)
+    monkeypatch.setattr(grpo, "sample", lambda m, t, prompts, k, *a: [["x"] * k for _ in prompts])
+    monkeypatch.setattr(sample, "hub_files", lambda: list(hub))
+    monkeypatch.setattr(sample, "fetch_partial", lambda label: started)
+    uploads = []
+
+    def upload_partial(p):
+        uploads.append(len(p.read_text().splitlines()))
+        hub[f"partial/{p.name}"] = p.read_text()
+
+    monkeypatch.setattr(sample, "upload_partial", upload_partial)
+    monkeypatch.setattr(huggingface_hub, "create_repo", lambda *a, **k: None)
+    monkeypatch.setattr(huggingface_hub, "upload_file",
+                        lambda path_or_fileobj, path_in_repo, **k: hub.__setitem__(path_in_repo, "done"))
+    monkeypatch.setattr(huggingface_hub, "delete_file", lambda path, **k: hub.pop(path))
+    progress = []
+
+    class FakeClockPusher(sample.PartialPusher):
+        def __init__(self, minutes, upload):
+            ticks = iter(range(0, 100_000, 3000))  # 50 minutes pass between readings
+            super().__init__(minutes, upload, clock=lambda: next(ticks))
+
+        def maybe(self, path):
+            progress.append(len(path.read_text().splitlines()))
+            return super().maybe(path)
+
+    monkeypatch.setattr(sample, "PartialPusher", FakeClockPusher)
+
+    out = sample.run(parse_args(["--model", "base", "--sets", "spider_val", "--k", "2", "--chunk", "2",
+                                 "--push", "--resume-hub"]))
+    assert out == started
+    assert [json.loads(line)["id"] for line in out.read_text().splitlines()] == [f"q{i}" for i in range(5)]
+    assert progress == [3, 5]  # q0 was already there; two chunks of the four missing questions
+    assert uploads == [3, 5]  # 50 minutes pass between checks, so each one uploads
+    assert hub == {f"samples/{started.name}": "done", "samples/samples_base_20261215-141737.json": "done"}
