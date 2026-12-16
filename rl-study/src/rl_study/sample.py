@@ -10,6 +10,11 @@ Sampling uses the GRPO rollout settings of duckdb-text2sql (temperature 1.0, top
 256 new tokens) and the same prompt as its evaluation, so pass@k measures the distribution GRPO
 trained on. Each question is one line of results/samples_<label>_<run_id>.jsonl, written as it
 finishes; --resume FILE skips the questions already in FILE and appends to it.
+
+A Kaggle session can end before a run does. With --push, the samples file is also uploaded to
+partial/ in the results repo every --push-minutes, so a cancelled session loses at most that much;
+--resume-hub picks up the newest partial file of the same label and continues it. When the run
+completes, the file goes to samples/ and its partial copy is removed.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results"
 RESULTS_REPO = "bhargavis/rl-study-results"  # private dataset repo for raw samples and summaries
 BASE_MODEL = "Qwen/Qwen3.5-0.8B"
+PARTIAL = "partial"  # folder in RESULTS_REPO for files of runs that have not finished
 
 
 def label_for(model: str) -> str:
@@ -50,6 +56,66 @@ def load(model_spec: str, base_model: str):
     return model, tok
 
 
+class PartialPusher:
+    """Uploads the samples file to partial/ at most every `minutes` (0 = never), so a session that
+    ends early leaves its progress on the Hub. `upload` takes the path; `clock` returns seconds."""
+
+    def __init__(self, minutes: float, upload, clock=None):
+        self.every, self.upload = minutes * 60, upload
+        self.clock = clock or (lambda: time.monotonic())
+        self.last = self.clock()
+
+    def maybe(self, path: Path) -> bool:
+        if self.every <= 0 or self.clock() - self.last < self.every:
+            return False
+        self.upload(path)
+        self.last = self.clock()
+        return True
+
+
+def upload_partial(path: Path) -> None:
+    from huggingface_hub import create_repo, upload_file
+
+    create_repo(RESULTS_REPO, repo_type="dataset", private=True, exist_ok=True)
+    upload_file(path_or_fileobj=str(path), path_in_repo=f"{PARTIAL}/{path.name}", repo_id=RESULTS_REPO,
+                repo_type="dataset")
+    print(f"progress uploaded to {RESULTS_REPO}/{PARTIAL}/{path.name}", flush=True)
+
+
+def hub_files() -> list[str]:
+    from huggingface_hub import list_repo_files
+
+    return list_repo_files(RESULTS_REPO, repo_type="dataset")
+
+
+def latest_partial(files: list[str], label: str) -> str | None:
+    """The newest partial samples file of `label` (run ids are timestamps, so names sort by time)."""
+    prefix = f"{PARTIAL}/samples_{label}_"
+    names = [f for f in files if f.startswith(prefix) and f.endswith(".jsonl")
+             and "-smoke" not in f and "_robust" not in f
+             and f[len(prefix):-len(".jsonl")].replace("-", "").isdigit()]  # not samples_<label>-2b_...
+    return max(names) if names else None
+
+
+def fetch_partial(label: str) -> Path | None:
+    from huggingface_hub import hf_hub_download
+
+    name = latest_partial(hub_files(), label)
+    if name is None:
+        return None
+    RESULTS.mkdir(exist_ok=True)
+    path = Path(hf_hub_download(RESULTS_REPO, name, repo_type="dataset", local_dir=RESULTS))
+    return path.rename(RESULTS / Path(name).name) if path.parent != RESULTS else path
+
+
+def remove_partial(name: str) -> None:
+    from huggingface_hub import delete_file
+
+    if f"{PARTIAL}/{name}" in hub_files():
+        delete_file(f"{PARTIAL}/{name}", repo_id=RESULTS_REPO, repo_type="dataset",
+                    commit_message=f"{name} is complete in samples/")
+
+
 def done_ids(path: Path | None) -> set[tuple[str, str]]:
     if not path or not path.exists():
         return set()
@@ -64,9 +130,13 @@ def run(args) -> Path:
     RESULTS.mkdir(exist_ok=True)
     label = args.label or label_for(args.model)
     run_id = time.strftime("%Y%m%d-%H%M%S") + ("-smoke" if args.smoke else "")
+    if args.resume_hub and not args.smoke:
+        args.resume = fetch_partial(label)
+        print(f"resuming {args.resume.name}" if args.resume else f"no partial file for {label}; starting fresh")
     out = args.resume or RESULTS / f"samples_{label}_{run_id}.jsonl"
     skip = done_ids(args.resume)
     model, tok = load(args.model, args.base_model)
+    pusher = PartialPusher(args.push_minutes if args.push and not args.smoke else 0, upload_partial)
     with open(out, "a") as f:
         for name in args.sets:
             exs = subset(load_set(name), 4 if args.smoke else args.subset, args.seed)
@@ -89,6 +159,7 @@ def run(args) -> Path:
                 done = s + len(chunk)
                 print(f"[{label}] {name} {done}/{len(todo)}  {(time.time() - t0) / done:.1f}s per question",
                       flush=True)
+                pusher.maybe(out)
     records = [json.loads(line) for line in out.read_text().splitlines()]
     summary = {"model": args.model, "label": label, "run_id": run_id, "args": {
         k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
@@ -106,6 +177,7 @@ def run(args) -> Path:
             upload_file(path_or_fileobj=str(p), path_in_repo=f"samples/{p.name}", repo_id=RESULTS_REPO,
                         repo_type="dataset")
         print(f"uploaded to https://huggingface.co/datasets/{RESULTS_REPO} (private)")
+        remove_partial(out.name)
     return out
 
 
@@ -127,10 +199,16 @@ def parse_args(argv: list[str] | None = None):
     ap.add_argument("--resume", type=Path, help="append to this samples file, skipping questions in it")
     ap.add_argument("--smoke", action="store_true", help="4 questions per set")
     ap.add_argument("--push", action="store_true", help=f"upload samples and summary to {RESULTS_REPO}")
+    ap.add_argument("--push-minutes", type=float, default=20.0,
+                    help=f"with --push, upload progress to {PARTIAL}/ this often (0 = only at the end)")
+    ap.add_argument("--resume-hub", action="store_true",
+                    help=f"continue the newest {PARTIAL}/ file of this label from {RESULTS_REPO}")
     args = ap.parse_args(argv)
     unknown = set(args.sets) - set(SETS)
     if unknown:
         ap.error(f"unknown sets {sorted(unknown)}")
+    if args.resume and args.resume_hub:
+        ap.error("--resume and --resume-hub are alternatives")
     return args
 
 
