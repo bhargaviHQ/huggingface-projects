@@ -8,7 +8,20 @@ from rl_study.sample import (
     label_for,
     latest_partial,
     parse_args,
+    remaining,
 )
+from rl_study.data import subset
+
+
+def test_remaining_with_a_subset_after_a_full_partial_run():
+    """A full run stopped early, then continued with --subset: only subset questions not yet sampled
+    are left, and questions of the other set do not count as done."""
+    exs = [{"id": f"q{i}"} for i in range(20)]
+    picked = subset(exs, 8, seed=0)
+    done = {("spider_val", f"q{i}") for i in range(10)} | {("bird_hint", "q15")}
+    left = remaining(picked, "spider_val", done)
+    assert [ex["id"] for ex in left] == [ex["id"] for ex in picked if int(ex["id"][1:]) >= 10]
+    assert remaining(picked, "bird_hint", set()) == picked
 
 
 def test_label_for():

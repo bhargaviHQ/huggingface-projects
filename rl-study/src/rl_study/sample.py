@@ -122,6 +122,12 @@ def done_ids(path: Path | None) -> set[tuple[str, str]]:
     return {(r["set"], r["id"]) for r in map(json.loads, path.read_text().splitlines())}
 
 
+def remaining(exs: list[dict], set_name: str, done: set[tuple[str, str]]) -> list[dict]:
+    """The questions of this selection still to sample. A resumed file may hold questions outside the
+    selection (a full run continued with --subset); they stay in the file and are not sampled again."""
+    return [ex for ex in exs if (set_name, ex["id"]) not in done]
+
+
 def run(args) -> Path:
     import torch
     from text2sql import grpo, sft
@@ -140,7 +146,10 @@ def run(args) -> Path:
     with open(out, "a") as f:
         for name in args.sets:
             exs = subset(load_set(name), 4 if args.smoke else args.subset, args.seed)
-            todo = [ex for ex in exs if (name, ex["id"]) not in skip]
+            todo = remaining(exs, name, skip)
+            if skip:
+                print(f"[{label}] {name}: {len(exs) - len(todo)} of {len(exs)} questions already sampled",
+                      flush=True)
             torch.manual_seed(args.seed)
             t0 = time.time()
             for s in range(0, len(todo), args.chunk):
