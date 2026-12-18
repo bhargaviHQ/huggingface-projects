@@ -17,13 +17,15 @@ class Reply:
 
 class ChatClient:
     def __init__(self, base_url: str = "http://127.0.0.1:8080/v1", max_tokens: int = 256,
-                 temperature: float = 0.0, timeout_s: float = 120.0):
+                 temperature: float = 0.0, timeout_s: float = 120.0,
+                 extra: dict | None = None):
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.max_tokens, self.temperature, self.timeout_s = max_tokens, temperature, timeout_s
+        self.extra = extra or {}  # more request fields, such as top_p or seed
 
     def body(self, messages: list[dict]) -> dict:
         return {"model": "model", "messages": messages, "temperature": self.temperature,
-                "max_tokens": self.max_tokens}
+                "max_tokens": self.max_tokens, **self.extra}
 
     def __call__(self, messages: list[dict]) -> Reply:
         req = urllib.request.Request(self.url, json.dumps(self.body(messages)).encode(),

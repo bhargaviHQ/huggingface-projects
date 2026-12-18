@@ -21,6 +21,11 @@ def test_call_sends_the_conversation_and_reads_usage(monkeypatch):
                     "body": {"model": "model", "messages": msgs, "temperature": 0.0, "max_tokens": 64}}
 
 
+def test_extra_fields_are_sent():
+    body = ChatClient(temperature=1.0, extra={"seed": 3, "top_k": 0}).body([])
+    assert (body["temperature"], body["seed"], body["top_k"]) == (1.0, 3, 0)
+
+
 def test_missing_usage_counts_as_zero(monkeypatch):
     monkeypatch.setattr(client.urllib.request, "urlopen",
                         lambda req, timeout: io.BytesIO(b'{"choices": [{"message": {"content": "x"}}]}'))
