@@ -1,0 +1,47 @@
+name: sql-repair tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sql-repair/**"
+      - "rl-study/src/**"  # sql-repair imports rl_study
+      - "rl-study/pyproject.toml"
+      - "duckdb-text2sql/src/**"  # both import text2sql
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/sql-repair.yml"
+  pull_request:
+    paths:
+      - "sql-repair/**"
+      - "rl-study/src/**"
+      - "rl-study/pyproject.toml"
+      - "duckdb-text2sql/src/**"
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/sql-repair.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: sql-repair
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: sql-repair/uv.lock
+      - name: Run tests
+        run: uv run --locked pytest -q

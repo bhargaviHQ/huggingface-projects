@@ -1,0 +1,64 @@
+# sql-repair: design
+
+## Problem
+
+The duckdb-text2sql model (Qwen3.5-0.8B, run 2) answers about two thirds of Spider-DuckDB validation correctly with one greedy query. Many of its failures are queries that do not run: an unknown column, a missing GROUP BY, a function DuckDB does not have. In those cases the database says what is wrong, and DuckDB's messages are specific (an unknown column comes with "Candidate bindings" naming the columns that do exist). A person would read the message and fix the query. This project measures whether a 0.8B model can do the same.
+
+## Question
+
+Given its own failed query and what happened when it ran, how often does the model write a correct query in one, two or three more tries, and what does that cost compared with sampling several queries at once?
+
+## Who would use the answer
+
+Anyone running a small text-to-SQL model locally (the browser demo, a laptop) who has to decide how to spend a fixed budget of generated tokens: on repair rounds after a failure, on several samples up front, or on a bigger model.
+
+## What the model may see
+
+Only what is available at inference time. The repair loop never sees the gold query or the gold result.
+
+| Outcome of a round | Feedback given | Round counted as |
+|---|---|---|
+| No SQL in the reply | "Reply with one DuckDB query in a sql code block." | failed, repair |
+| Error (parser, binder, catalog, type, timeout, not a single SELECT) | First line of the error message, plus the candidate list if DuckDB gives one | failed, repair |
+| Runs, no rows | "The query returned no rows." | suspicious, repair |
+| Runs, at least one row | none | accepted, stop |
+
+An empty result is treated as suspicious because a question rarely asks for nothing; how often the gold result is actually empty is measured, since repairing those turns right answers wrong.
+
+The loop also stops when the model repeats a query it already wrote for this question (normalized with sqlglot): another round would get the same feedback.
+
+## Measurements
+
+- Execution accuracy after round 0 (the first query), 1, 2 and 3.
+- Per question: fixed (wrong at round 0, right at the end), broken (right at round 0, wrong at the end), unchanged.
+- Which kinds of first-round failure get fixed, using the error kinds from rl-study (`unknown_column`, `group_by`, `type_mismatch`, ...).
+- Cost: prompt and generated tokens per question, and wall time on CPU.
+- How many repair rounds were triggered by an empty result whose gold result was also empty.
+
+## Comparison
+
+The fair alternative is sampling. For each question, draw n queries at temperature 1, run them, drop the ones that fail or return nothing, and answer with the result set most queries agree on (execution-based self-consistency). It uses the same information (does the query run, is the result empty) with no extra prompt. Compare the two at the same number of generated tokens, not the same number of calls.
+
+rl-study's GRPO scan gives a reason to expect sampling to be strong: for 946 of 1,000 training questions, at least one of 8 samples from run 2 was right.
+
+## Sets and model
+
+- Hand-written evaluation set (50 questions, `duckdb-text2sql/evals/baseline_v0.jsonl`): quick checks while building.
+- Spider-DuckDB validation v2 (895 questions): the result.
+- BIRD-DuckDB dev with hints (1,389) if Spider shows a gain: wider schemas, more type errors.
+- Model: run 2 as the published `Q8_0` GGUF, on CPU with llama.cpp, greedy decoding with thinking off; the same setup the browser demo and the phase 0 baseline use. No GPU needed.
+
+## Success and stopping rules
+
+- Worth continuing: one repair round adds at least 3 points on Spider validation, and breaks fewer than a third as many questions as it fixes.
+- Stop and write up a negative result: under 3 points after one round, or sampling beats repair at every token budget.
+- Either way the per-kind breakdown is reported: if repair fixes unknown columns but nothing else, that is a finding about where feedback helps.
+
+## Prior work
+
+Self-correction from execution feedback for text-to-SQL is not new: Self-Debugging (Chen et al., 2023) and the correction step of DIN-SQL (Pourreza and Rafiei, 2023) use it with large models. What is open is whether a 0.8B model fine-tuned only to write SQL can use the feedback, without training on repair examples, and whether it beats sampling at the same cost.
+
+## Out of scope for now
+
+- Training on repair examples. If plain prompting fails, fine-tuning on (failed query, error, fixed query) triples built from rl-study's samples is the next step.
+- Feedback that needs the gold result ("wrong number of rows"). It is not available at inference time.
