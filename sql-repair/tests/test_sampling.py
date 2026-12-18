@@ -5,7 +5,7 @@ import pytest
 
 from sql_repair import sampling
 from sql_repair.client import Reply
-from sql_repair.sampling import markdown, mcnemar, sample_question, sampler, summarize
+from sql_repair.sampling import fallback, fallback_markdown, markdown, mcnemar, sample_question, sampler, summarize
 
 
 @pytest.fixture
@@ -30,6 +30,20 @@ def test_vote_moves_to_the_majority_as_samples_are_added(ex):
     assert [r["voted"] for r in rows] == [0, 0, 0, 1] and [r["any_correct"] for r in rows] == [0, 0, 1, 1]
     assert (rows[3]["tokens"], rows[3]["gained"], rows[3]["lost"]) == (40.0, 1, 0)
     assert "| 4 | 1 (100.0%) | 1 (100.0%) | 40.0 | 1 / 0 | 1 |" in markdown(rows)
+
+
+def test_fallback_samples_only_after_a_failed_first_try():
+    def sample(status):
+        return {"status": status, "completion_tokens": 10}
+
+    wrong, right = sample("wrong_result"), sample("correct")
+    records = [{"id": "ran", "samples": [right, right], "picks": [0, 0]},  # ran but wrong: kept as is
+               {"id": "failed", "samples": [wrong, right], "picks": [0, 1]}]
+    first = {"ran": {"feedback": "rows", "status": "wrong_result", "completion_tokens": 20},
+             "failed": {"feedback": "error", "status": "exec_error", "completion_tokens": 20}}
+    rows = fallback(records, first)
+    assert [(r["correct"], r["tokens"], r["gained"], r["lost"]) for r in rows] == [(0, 25.0, 0, 0), (1, 30.0, 1, 0)]
+    assert "| 2 | 1 (50.0%) | 30.0 | 1 / 0 |" in fallback_markdown(rows)
 
 
 def test_each_sample_has_its_own_seed_and_no_truncation():

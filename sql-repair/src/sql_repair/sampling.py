@@ -69,6 +69,36 @@ def summarize(records: list[dict], greedy: dict[str, bool] | None = None) -> lis
     return rows
 
 
+def fallback(records: list[dict], first: dict[str, dict]) -> list[dict]:
+    """Keep the greedy answer when it returns rows; only when it fails or comes back empty, answer with
+    the vote over k samples. `first` maps a question to its greedy round from sql_repair.run. The
+    trigger is the one the repair loop uses, so the two spend tokens on the same questions."""
+    failed = {i for i, r in first.items() if r["feedback"] != "rows"}
+    base = sum(first[r["id"]]["completion_tokens"] for r in records)
+    rows = []
+    for k in range(1, min(len(r["samples"]) for r in records) + 1):
+        row = {"k": k, "questions": len(records), "correct": 0, "gained": 0, "lost": 0}
+        tokens = base
+        for r in records:
+            before = now = first[r["id"]]["status"] == CORRECT
+            if r["id"] in failed:
+                now = r["samples"][r["picks"][k - 1]]["status"] == CORRECT
+                tokens += sum(s["completion_tokens"] for s in r["samples"][:k])
+            row["correct"] += now
+            row["gained"] += now and not before
+            row["lost"] += before and not now
+        row["tokens"] = round(tokens / len(records), 1)
+        rows.append(row)
+    return rows
+
+
+def fallback_markdown(rows: list[dict]) -> str:
+    lines = ["| Samples after a failure | Correct | Generated tokens | Gained / lost |", "|---|---|---|---|"]
+    lines += [f"| {r['k']} | {r['correct']} ({r['correct'] / r['questions']:.1%}) | {r['tokens']} | "
+              f"{r['gained']} / {r['lost']} |" for r in rows]
+    return "\n".join(lines)
+
+
 def markdown(rows: list[dict]) -> str:
     paired = "p" in rows[0]
     lines = ["| Samples | Vote correct | Any correct | Generated tokens |" + (" Gained / lost | p |" if paired else ""),
@@ -96,8 +126,12 @@ def main(argv: list[str] | None = None) -> Path:
     args = ap.parse_args(argv)
 
     if args.report:
-        greedy = {r["id"]: r["rounds"][0]["status"] == CORRECT for r in read(args.greedy)} if args.greedy else None
-        print(markdown(summarize(read(args.report), greedy)))
+        records = read(args.report)
+        first = {r["id"]: r["rounds"][0] for r in read(args.greedy)} if args.greedy else None
+        greedy = {i: r["status"] == CORRECT for i, r in first.items()} if first else None
+        print(markdown(summarize(records, greedy)))
+        if first:
+            print("\n" + fallback_markdown(fallback(records, first)))
         return args.report
 
     RESULTS.mkdir(exist_ok=True)
