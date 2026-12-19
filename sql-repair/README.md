@@ -102,6 +102,8 @@ Keep the greedy answer when it returns rows, and sample only when it fails or co
 - **Sampling cannot lose questions here.** All 169 first queries that failed or came back empty were wrong, so replacing them only helps.
 - **One sample alone is worse than greedy** (61.1%); voting on every question needs about 3 samples to get ahead.
 - **The gains are mostly real.** Of the 42 questions gained with 8 samples, 6 have a right answer of 0 or nothing and may be luck, like the repair fixes; with 1 sample, none of the 12 do. Counting only answers that also match on rl-study's altered databases, the gain is 40 questions with none lost. That check does not catch wrong queries that always return 0.
+- **Agreement tells right from wrong.** With 5 samples after a failure, 70 of the 169 questions get an answer and 36 are right, so a retried answer is less reliable than a first query that returns rows (596 of 726). With 3 or more samples in agreement 11 of 11 are right; with fewer, 25 of 59.
+- **Nothing gained on the hand-written set.** None of its 10 failed first queries is fixed with 5 samples, and 3 get a wrong answer.
 - **The fallback was not planned.** The design compared repair with voting on every question; sampling only after a failure was tried after seeing those results, on the same questions. It has no tuned setting, but it should be confirmed on BIRD.
 
 ## Running
