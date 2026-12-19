@@ -6,6 +6,8 @@ so no model has to run: greedy predictions from duckdb-text2sql and samples from
 
 Without --samples it reports only how often the fallback would trigger, and how many of those first
 queries were right (questions it could lose). With --samples it adds the accuracy for 1 to --n samples.
+--robust also asks how many gained questions are right by accident: whether the answer still matches on
+rl-study's altered databases, and whether the right answer is only 0 or nothing. --out saves the numbers.
 The queries are run again here, because the trigger and the vote need their results and the files
 store only scores. Those scores are reused, so correct means the same as in the two source projects.
 """
@@ -13,11 +15,14 @@ store only scores. Those scores are reused, so correct means the same as in the 
 from __future__ import annotations
 
 import argparse
+import json
 from collections import Counter
 from pathlib import Path
 
 from rl_study.greedy import short
+from rl_study.robust import check_answer, is_robust, variants_for
 from rl_study.score import normalize_sql
+from text2sql.compare import run_query
 
 from .feedback import ROWS, run_feedback
 from .run import load_examples
@@ -86,6 +91,30 @@ def agreement(records: list[dict], k: int) -> dict[str, tuple[int, int]]:
     return out
 
 
+def gold_is_trivial(ex: dict, timeout_s: float = 10.0) -> bool:
+    """The right answer is no rows, or a single 0 or NULL, which a wrong query can return by luck."""
+    rows = run_query(Path(ex["db_path"]), ex["gold_sql"], timeout_s=timeout_s, threads=1, max_rows=2)
+    return not rows or (len(rows) == 1 and len(rows[0]) == 1 and not rows[0][0])
+
+
+def by_accident(records: list[dict], sampled: dict[str, dict], examples: dict[str, dict], k: int,
+                timeout_s: float = 10.0) -> dict[str, int]:
+    """Of the retried questions answered right with k samples: how many survive the altered databases,
+    and how many have a trivial right answer."""
+    out = {"right": 0, "robust": 0, "trivial": 0}
+    for r in records:
+        picked = r["picks"][k - 1]
+        if r["samples"][picked]["status"] != CORRECT:
+            continue
+        ex = examples[r["id"]]
+        outcomes = check_answer(ex["gold_sql"], sampled[r["id"]]["sqls"][picked], ex["ordered"],
+                                variants_for(ex["db_path"]), timeout_s)
+        out["right"] += 1
+        out["robust"] += is_robust(outcomes)
+        out["trivial"] += gold_is_trivial(ex, timeout_s)
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", choices=sorted(GREEDY_SETS), default="bird_hint")
@@ -94,6 +123,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--samples", type=Path, help="samples_*.jsonl of the same model from rl_study.sample")
     ap.add_argument("--n", type=int, default=8, help="use the first N samples of each question")
     ap.add_argument("--timeout", type=float, default=10.0, help="seconds per query")
+    ap.add_argument("--robust", action="store_true", help="check the gained questions on altered databases")
+    ap.add_argument("--out", type=Path, help="also write the numbers as JSON")
     args = ap.parse_args(argv)
 
     examples = {ex["id"]: ex for ex in load_examples(args.set)}
@@ -122,12 +153,22 @@ def main(argv: list[str] | None = None) -> None:
              "picks": [0] * min(args.n, len(sampled[i]["statuses"]))} for i in first if i not in voted]
     table = fallback([*voted.values(), *kept], first)
     print("\n" + fallback_markdown(table))
+    saved = {"set": args.set, "model": args.model, "greedy": args.greedy.name, "samples": args.samples.name,
+             "triggers": dict(Counter(r["feedback"] for r in first.values())), "fallback": table}
     if len(table) >= PLANNED_K:
         r = table[PLANNED_K - 1]
         print(f"\n{PLANNED_K} samples (the planned setting): gained {r['gained']}, lost {r['lost']}, "
               f"p = {mcnemar(r['gained'], r['lost']):.2g}")
-        for group, (right, total) in agreement(list(voted.values()), PLANNED_K).items():
+        saved["agreement"] = agreement(list(voted.values()), PLANNED_K)
+        for group, (right, total) in saved["agreement"].items():
             print(f"{group} samples agree: {right} of {total} right")
+        if args.robust:
+            saved["by_accident"] = a = by_accident(list(voted.values()), sampled, examples, PLANNED_K, args.timeout)
+            print(f"of {a['right']} gained, {a['robust']} also match on the altered databases; "
+                  f"{a['trivial']} have 0 or nothing as the right answer")
+    if args.out:
+        args.out.write_text(json.dumps(saved, indent=2) + "\n")
+        print(f"wrote {args.out}")
 
 
 if __name__ == "__main__":
