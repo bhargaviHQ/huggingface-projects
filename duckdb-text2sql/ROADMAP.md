@@ -62,7 +62,7 @@ Everything is built and tested, but the full training run did not complete (the 
 - [x] Scan on Kaggle: sample 8 answers from run 2 for 1,000 training questions; GRPO only learns from questions with mixed results. 553 mixed, 393 always right, 54 never right; 2.6 s per question
 - [x] Smoke test of the training job: steps with overflowing fp16 gradients are skipped while the scaler settles, then every LoRA tensor changes
 - [x] GRPO run on the 553 mixed questions (Kaggle T4, 74 minutes): Spider validation 66.0% to 68.4% (48 gained, 27 lost, p = 0.02); hand-written and DuckDB-specific sets flat. Wrong column names, the main target, not reduced (92 to 91)
-- [ ] Try picking among several samples at inference time by running them (the scan shows at least one of 8 is right for 946 of 1,000 questions, all 8 for only 393)
+- [x] Pick among several samples at inference time by running them: 8 samples after a failed first query take Spider validation from 66.6% to 71.3% ([sql-repair](../sql-repair/)); in the browser demo with 5 samples (the scan shows at least one of 8 is right for 946 of 1,000 questions, all 8 for only 393)
 - [x] Compare against run 2 on the same evaluation sets, in the same session
 - [ ] Second seed of the GRPO run, to confirm the Spider gain
 - [x] Publish the GRPO adapter in v1.1 ([bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo))

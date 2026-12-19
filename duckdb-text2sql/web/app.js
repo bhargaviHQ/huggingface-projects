@@ -3,6 +3,7 @@
 import { CacheManager, Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
 import * as duckdb from 'https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.33.1-dev57.0/+esm';
 import { buildPrompt, cell, extractSql, readerFor, schemaDdl, tableName } from './lib.js';
+import { SAMPLING, resample, retryNote } from './resample.js';
 import { pickTables, prunedSchema } from './retrieve.js';
 
 const WLLAMA_WASM = 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm/wllama.wasm';
@@ -11,6 +12,8 @@ const N_CTX = 4096; // model context in tokens: prompt plus generated SQL
 // With more tables than this, only the ones that best match the question go into the prompt (retrieve.js).
 // 5 kept every table the reference SQL needs for 93% of Spider questions on 40-table schemas.
 const PRUNE_K = 5;
+// Queries sampled when the first one fails or returns nothing (resample.js)
+const RESAMPLES = 5;
 const $ = (id) => document.getElementById(id);
 
 const manifest = await (await fetch('data/manifest.json')).json();
@@ -267,15 +270,59 @@ function busy(on) {
   $('rerun').disabled = on;
 }
 
-async function execute(t, sql, start) {
-  setStatus('Running...');
-  $('table-wrap').hidden = true;
-  const { fields, rows } = await runSql(t.conn, t.name, sql);
+function showResult({ fields, rows }, start) {
   const more = rows.length > manifest.max_rows;
   showTable(fields, rows.slice(0, manifest.max_rows));
   const n = Math.min(rows.length, manifest.max_rows);
   setStatus(`${n}${more ? '+' : ''} row${n === 1 ? '' : 's'}${more ? ` (showing the first ${manifest.max_rows})` : ''}`
             + ` | ${((performance.now() - start) / 1000).toFixed(1)} s`);
+}
+
+async function execute(t, sql, start) {
+  setStatus('Running...');
+  $('table-wrap').hidden = true;
+  showResult(await runSql(t.conn, t.name, sql), start);
+}
+
+async function generate(prompt, sampling) {
+  const out = await wllama.createCompletion({
+    prompt, max_tokens: manifest.max_new_tokens, stop: manifest.stop, ...sampling,
+  });
+  return extractSql(out.choices[0].text);
+}
+
+const firstLine = (e) => String(e.message || e).split('\n')[0];
+
+// The model's first query if it returns rows; otherwise the vote over RESAMPLES more
+async function answer(t, start) {
+  const sql = await generate(t.prompt, { temperature: 0 });
+  $('sql').value = sql;
+  setStatus('Running...');
+  let first = null;
+  let error = null;
+  try {
+    first = await runSql(t.conn, t.name, sql);
+    if (first.rows.length) return showResult(first, start);
+  } catch (e) {
+    error = e;
+  }
+  const why = error ? `failed (${firstLine(error)})` : 'returned no rows';
+  const best = await resample({
+    n: RESAMPLES,
+    generate: (i) => generate(t.prompt, { ...SAMPLING, seed: i + 1 }),
+    run: (s) => runSql(t.conn, t.name, s),
+    onTry: (i, n) => setStatus(`The first query ${why}. Trying again: ${i} of up to ${n}...`),
+  });
+  const note = retryNote(why, best, RESAMPLES);
+  $('retried').hidden = false;
+  $('retried').textContent = note.text;
+  $('retried').className = 'small ' + (note.unsure ? 'unsure' : 'muted');
+  if (best) {
+    $('sql').value = best.sql;
+    return showResult(best.result, start);
+  }
+  if (error) throw error;
+  showResult(first, start);
 }
 
 async function run() {
@@ -288,6 +335,7 @@ async function run() {
   $('sql').value = '';
   $('picked').hidden = !t.picked;
   if (t.picked) $('picked').textContent = `Tables given to the model: ${t.picked.join(', ')}.`;
+  $('retried').hidden = true;
   setStatus('Generating...');
   const start = performance.now();
   try {
@@ -297,15 +345,9 @@ async function run() {
       throw new Error(`the schema is too long for the model (the prompt is ${tokens} tokens, the limit is `
                       + `${N_CTX - manifest.max_new_tokens}). Try fewer files or files with fewer columns.`);
     }
-    const out = await wllama.createCompletion({
-      prompt: t.prompt,
-      max_tokens: manifest.max_new_tokens, temperature: 0, stop: manifest.stop,
-    });
-    const sql = extractSql(out.choices[0].text);
-    $('sql').value = sql;
-    await execute(t, sql, start);
+    await answer(t, start);
   } catch (e) {
-    setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
+    setStatus('Error: ' + firstLine(e), true);
   } finally {
     busy(false);
   }
@@ -315,11 +357,12 @@ async function run() {
 async function rerun() {
   const sql = extractSql($('sql').value);
   if (!sql) return;
+  $('retried').hidden = true;
   busy(true);
   try {
     await execute(await target(''), sql, performance.now());
   } catch (e) {
-    setStatus('Error: ' + String(e.message || e).split('\n')[0], true);
+    setStatus('Error: ' + firstLine(e), true);
   } finally {
     busy(false);
   }

@@ -22,6 +22,7 @@
   h1 { font-size: 1.5rem; margin: 0 0 4px; }
   p { margin: 0 0 12px; }
   .muted { color: var(--muted); }
+  .unsure { color: var(--error); }
   a { color: inherit; }
   .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 16px; }
   label { font-weight: 600; display: block; margin-bottom: 6px; }
@@ -106,6 +107,7 @@
     <label for="sql">Generated SQL</label>
     <textarea id="sql" class="code" spellcheck="false" rows="3"></textarea>
     <p class="muted small" id="picked" hidden></p>
+    <p class="muted small" id="retried" hidden></p>
     <div class="row" style="margin-top:8px">
       <button id="rerun" class="secondary">Run this SQL</button>
       <span class="muted small">You can fix the query and run it again.</span>
