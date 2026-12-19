@@ -72,9 +72,11 @@ def summarize(records: list[dict], greedy: dict[str, bool] | None = None) -> lis
 def fallback(records: list[dict], first: dict[str, dict]) -> list[dict]:
     """Keep the greedy answer when it returns rows; only when it fails or comes back empty, answer with
     the vote over k samples. `first` maps a question to its greedy round from sql_repair.run. The
-    trigger is the one the repair loop uses, so the two spend tokens on the same questions."""
+    trigger is the one the repair loop uses, so the two spend tokens on the same questions. Tokens are
+    None when the answers were saved without token counts."""
     failed = {i for i, r in first.items() if r["feedback"] != "rows"}
-    base = sum(first[r["id"]]["completion_tokens"] for r in records)
+    counted = all("completion_tokens" in a for r in records for a in (first[r["id"]], *r["samples"]))
+    base = sum(first[r["id"]]["completion_tokens"] for r in records) if counted else 0
     rows = []
     for k in range(1, min(len(r["samples"]) for r in records) + 1):
         row = {"k": k, "questions": len(records), "correct": 0, "gained": 0, "lost": 0}
@@ -83,19 +85,22 @@ def fallback(records: list[dict], first: dict[str, dict]) -> list[dict]:
             before = now = first[r["id"]]["status"] == CORRECT
             if r["id"] in failed:
                 now = r["samples"][r["picks"][k - 1]]["status"] == CORRECT
-                tokens += sum(s["completion_tokens"] for s in r["samples"][:k])
+                if counted:
+                    tokens += sum(s["completion_tokens"] for s in r["samples"][:k])
             row["correct"] += now
             row["gained"] += now and not before
             row["lost"] += before and not now
-        row["tokens"] = round(tokens / len(records), 1)
+        row["tokens"] = round(tokens / len(records), 1) if counted else None
         rows.append(row)
     return rows
 
 
 def fallback_markdown(rows: list[dict]) -> str:
-    lines = ["| Samples after a failure | Correct | Generated tokens | Gained / lost |", "|---|---|---|---|"]
-    lines += [f"| {r['k']} | {r['correct']} ({r['correct'] / r['questions']:.1%}) | {r['tokens']} | "
-              f"{r['gained']} / {r['lost']} |" for r in rows]
+    counted = rows[0]["tokens"] is not None
+    lines = ["| Samples after a failure | Correct |" + (" Generated tokens |" if counted else "") + " Gained / lost |",
+             "|---|---|---|" + ("---|" if counted else "")]
+    lines += [f"| {r['k']} | {r['correct']} ({r['correct'] / r['questions']:.1%}) |"
+              + (f" {r['tokens']} |" if counted else "") + f" {r['gained']} / {r['lost']} |" for r in rows]
     return "\n".join(lines)
 
 

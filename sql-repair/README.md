@@ -104,7 +104,7 @@ Keep the greedy answer when it returns rows, and sample only when it fails or co
 - **The gains are mostly real.** Of the 42 questions gained with 8 samples, 6 have a right answer of 0 or nothing and may be luck, like the repair fixes; with 1 sample, none of the 12 do. Counting only answers that also match on rl-study's altered databases, the gain is 40 questions with none lost. That check does not catch wrong queries that always return 0.
 - **Agreement tells right from wrong.** With 5 samples after a failure, 70 of the 169 questions get an answer and 36 are right, so a retried answer is less reliable than a first query that returns rows (596 of 726). With 3 or more samples in agreement 11 of 11 are right; with fewer, 25 of 59.
 - **Nothing gained on the hand-written set.** None of its 10 failed first queries is fixed with 5 samples, and 3 get a wrong answer.
-- **The fallback was not planned.** The design compared repair with voting on every question; sampling only after a failure was tried after seeing those results, on the same questions. It has no tuned setting, but it should be confirmed on BIRD.
+- **The fallback was not planned.** The design compared repair with voting on every question; sampling only after a failure was tried after seeing those results, on the same questions. It has no tuned setting, but it should be confirmed on BIRD; the test is fixed in [DESIGN.md](DESIGN.md) and waits for the samples.
 
 ## Running
 
@@ -119,6 +119,13 @@ uv run python -m sql_repair.report results/repair_spider_val_<id>.jsonl
 uv run python -m sql_repair.sampling --set spider_val --n 8  # about 1 hour 45 minutes
 uv run python -m sql_repair.sampling --report results/vote_spider_val_<id>.jsonl \
     --greedy results/repair_spider_val_<id>.jsonl
+```
+
+The fallback can also be scored on answers that are already saved, without a model: greedy predictions from duckdb-text2sql and samples from `rl_study.sample`. Leave out `--samples` to see only how often it would trigger.
+
+```bash
+uv run python -m sql_repair.offline --set bird_hint --greedy bird_eval_<id>_predictions.jsonl \
+    --samples samples_run2_<id>.jsonl
 ```
 
 Each question is one JSON line with every round's query, the feedback shown, and its score; `--resume FILE` continues an interrupted run.

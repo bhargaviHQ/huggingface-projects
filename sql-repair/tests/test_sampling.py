@@ -46,6 +46,14 @@ def test_fallback_samples_only_after_a_failed_first_try():
     assert "| 2 | 1 (50.0%) | 30.0 | 1 / 0 |" in fallback_markdown(rows)
 
 
+def test_fallback_without_token_counts_leaves_the_column_out():
+    records = [{"id": "q", "samples": [{"status": "correct"}], "picks": [0]}]
+    rows = fallback(records, {"q": {"feedback": "empty", "status": "wrong_result"}})
+    assert rows[0]["tokens"] is None and (rows[0]["correct"], rows[0]["gained"]) == (1, 1)
+    table = fallback_markdown(rows)
+    assert "tokens" not in table and "| 1 | 1 (100.0%) | 1 / 0 |" in table
+
+
 def test_each_sample_has_its_own_seed_and_no_truncation():
     body = sampler("http://h/v1", 5).body([])
     assert (body["seed"], body["temperature"], body["top_p"], body["top_k"], body["min_p"]) == (5, 1.0, 1.0, 0, 0.0)

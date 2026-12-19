@@ -71,6 +71,16 @@ Two things changed while building it:
 
 Self-correction from execution feedback for text-to-SQL is not new: Self-Debugging (Chen et al., 2023) and the correction step of DIN-SQL (Pourreza and Rafiei, 2023) use it with large models. What is open is whether a 0.8B model fine-tuned only to write SQL can use the feedback, without training on repair examples, and whether it beats sampling at the same cost.
 
+## Confirming the fallback on BIRD (planned 2026-12-19, before the samples exist)
+
+Sampling only after a failed first query was tried after seeing the Spider results, on the same questions. BIRD-DuckDB dev with hints (1,389 questions) is the test on new ones. It reuses saved answers of run 2: the greedy predictions of duckdb-text2sql and the samples rl-study draws for pass@k.
+
+- Setting, fixed in advance: 5 samples after a failure, as in the browser demo. The other sample counts are reported but not used to pick a better one.
+- Known beforehand: the first query is right on 249 questions (17.9%). It fails on 579 and returns nothing on 230, so the fallback triggers on 809 (58.2%), against 169 of 895 (18.9%) on Spider. None of the 809 is right, so no question can be lost.
+- Because nothing can be lost, a significance test says little. The fallback counts as confirmed if it adds at least 2 points (28 questions); Spider gave 4.0.
+- Also reported: how often the retried answer is right when 3 or more samples agree and when fewer do, since the demo's warning relies on that.
+- Difference from Spider: both the greedy answers and the samples come from the original model on a GPU, not from the `Q8_0` GGUF on CPU, and token counts were not saved.
+
 ## Out of scope for now
 
 - Training on repair examples. If plain prompting fails, fine-tuning on (failed query, error, fixed query) triples built from rl-study's samples is the next step.
