@@ -44,7 +44,22 @@ def test_error_is_shown_and_the_fix_accepted(ex):
 def test_stops_when_the_model_repeats_itself(ex):
     model, calls = scripted("SELECT name FROM singer WHERE age > 99", "select name from singer where age > 99")
     rounds, why = repair(model, ex)
-    assert why == REPEATED and len(rounds) == 1 and len(calls) == 2 and rounds[0].feedback.status == EMPTY
+    assert why == REPEATED and len(rounds) == len(calls) == 2  # the repeat is kept: its tokens were spent
+    assert [r.feedback.status for r in rounds] == [EMPTY, EMPTY]
+
+
+def test_single_style_puts_the_last_query_and_error_in_one_turn(ex):
+    model, calls = scripted("SELECT nme FROM singer", "SELECT nam FROM singer", "SELECT name FROM singer")
+    rounds, why = repair(model, ex, style="single")
+    assert why == ACCEPTED and [len(c) for c in calls] == [2, 2, 2]
+    last = calls[2][1]["content"]
+    assert last.startswith(calls[0][1]["content"]) and "SELECT nam FROM singer" in last
+    assert "SELECT nme" not in last and "Candidate bindings" in last
+
+
+def test_unknown_style_is_refused(ex):
+    with pytest.raises(ValueError):
+        repair(scripted("SELECT 1")[0], ex, style="both")
 
 
 def test_at_most_max_rounds_repairs(ex):

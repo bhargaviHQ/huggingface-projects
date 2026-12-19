@@ -54,6 +54,19 @@ rl-study's GRPO scan gives a reason to expect sampling to be strong: for 946 of 
 - Stop and write up a negative result: under 3 points after one round, or sampling beats repair at every token budget.
 - Either way the per-kind breakdown is reported: if repair fixes unknown columns but nothing else, that is a finding about where feedback helps.
 
+## Outcome (2026-12-18)
+
+The stopping rule applies: one round of repair added 2 questions of 895 (0.2 points) in chat style and 3 (0.3 points) in single-prompt style, against the 3 points set above, and every question counted as fixed was right by accident. Prompted repair stops here; the numbers are in the [README](README.md).
+
+The comparison went the other way: majority voting over 8 samples gets 637 questions right against 596 for the greedy answer. At equal cost (about 39 generated tokens per question), sampling one new query after a failure fixes 12 questions, repair 2 (chat) or 4 (single).
+
+Next: confirm sampling after a failure on BIRD-DuckDB, then add it to the browser demo.
+
+Two things changed while building it:
+
+- A single-prompt style was added after the chat style fixed nothing on the 50 hand-written questions, in case the model only copied its own earlier turn. It repeats itself just as much.
+- A repeated query is now kept as a round. It was dropped at first, which hid its tokens and undercounted the questions that got a repair.
+
 ## Prior work
 
 Self-correction from execution feedback for text-to-SQL is not new: Self-Debugging (Chen et al., 2023) and the correction step of DIN-SQL (Pourreza and Rafiei, 2023) use it with large models. What is open is whether a 0.8B model fine-tuned only to write SQL can use the feedback, without training on repair examples, and whether it beats sampling at the same cost.

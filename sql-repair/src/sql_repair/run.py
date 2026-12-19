@@ -23,6 +23,7 @@ from text2sql.compare import run_query
 
 from .client import ChatClient
 from .loop import repair
+from .prompt import STYLES
 
 RESULTS = Path(__file__).resolve().parents[2] / "results"
 SETS = ("handwritten", "spider_val", "bird_hint")
@@ -70,6 +71,7 @@ def main(argv: list[str] | None = None) -> Path:
     ap.add_argument("--set", choices=SETS, default="handwritten")
     ap.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     ap.add_argument("--max-rounds", type=int, default=3, help="repair rounds after the first try")
+    ap.add_argument("--style", choices=STYLES, default="chat", help="how repair turns are prompted")
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--timeout", type=float, default=10.0, help="seconds per query")
     ap.add_argument("--limit", type=int, default=0, help="first N questions only (0 = all)")
@@ -80,7 +82,7 @@ def main(argv: list[str] | None = None) -> Path:
     if args.limit:
         exs = exs[:args.limit]
     RESULTS.mkdir(exist_ok=True)
-    out = args.resume or RESULTS / f"repair_{args.set}_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+    out = args.resume or RESULTS / f"repair_{args.set}_{args.style}_{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     skip = done_ids(args.resume)
     todo = [ex for ex in exs if ex["id"] not in skip]
     model = ChatClient(args.base_url, max_tokens=args.max_tokens)
@@ -88,8 +90,9 @@ def main(argv: list[str] | None = None) -> Path:
     with open(out, "a") as f:
         for i, ex in enumerate(todo, 1):
             t0 = time.time()
-            rounds, stop = repair(model, ex, args.max_rounds, args.timeout)
-            f.write(json.dumps(record(ex, args.set, rounds, stop, time.time() - t0, args.timeout)) + "\n")
+            rounds, stop = repair(model, ex, args.max_rounds, args.timeout, args.style)
+            f.write(json.dumps(record(ex, args.set, rounds, stop, time.time() - t0, args.timeout)
+                               | {"style": args.style}) + "\n")
             f.flush()
             if i % 10 == 0 or i == len(todo):
                 print(f"{args.set} {i}/{len(todo)}  {(time.time() - t_start) / i:.1f}s per question", flush=True)
