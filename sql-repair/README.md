@@ -11,6 +11,7 @@ Spider-DuckDB validation, 895 questions, the same 0.8B model throughout:
 - **Repair does not work.** Showing the model its error fixes 2 to 4 questions, all by accident.
 - **Asking again does.** When the first query fails, ignoring the error and sampling one new query fixes 12 questions for the same number of generated tokens.
 - **Sampling only after a failure is the best use of tokens.** Up to 8 samples with a majority vote, only for the 169 questions whose first query failed, gives 638 correct (71.3%) against 596 (66.6%). Voting on every question gives 637 for 2.6 times the generated tokens.
+- **It holds on BIRD**, a harder set it was not tried on before: 5 samples after a failure raise 17.9% to 22.6%, in a test fixed before the samples existed.
 
 ## Repair from the error message
 
@@ -104,7 +105,28 @@ Keep the greedy answer when it returns rows, and sample only when it fails or co
 - **The gains are mostly real.** Of the 42 questions gained with 8 samples, 6 have a right answer of 0 or nothing and may be luck, like the repair fixes; with 1 sample, none of the 12 do. Counting only answers that also match on rl-study's altered databases, the gain is 40 questions with none lost. That check does not catch wrong queries that always return 0.
 - **Agreement tells right from wrong.** With 5 samples after a failure, 70 of the 169 questions get an answer and 36 are right, so a retried answer is less reliable than a first query that returns rows (596 of 726). With 3 or more samples in agreement 11 of 11 are right; with fewer, 25 of 59.
 - **Nothing gained on the hand-written set.** None of its 10 failed first queries is fixed with 5 samples, and 3 get a wrong answer.
-- **The fallback was not planned.** The design compared repair with voting on every question; sampling only after a failure was tried after seeing those results, on the same questions. It has no tuned setting, but it should be confirmed on BIRD; the test is fixed in [DESIGN.md](DESIGN.md) and waits for the samples.
+- **The fallback was not planned.** The design compared repair with voting on every question; sampling only after a failure was tried after seeing those results, on the same questions. It has no tuned setting, so it was tested again on BIRD, below.
+
+## Confirming the fallback on BIRD
+
+BIRD-DuckDB dev with hints, 1,389 questions, run 2. The setting (5 samples) and the bar (at least 2 points) were written in [DESIGN.md](DESIGN.md) before the samples were drawn. The answers come from the original model on a GPU instead of the `Q8_0` GGUF, and generated tokens were not recorded.
+
+| Samples after a failure | Correct | Gained / lost |
+|---|---|---|
+| 0 (first query only) | 249 (17.9%) | |
+| 1 | 272 (19.6%) | 23 / 0 |
+| 2 | 286 (20.6%) | 37 / 0 |
+| 3 | 291 (21.0%) | 42 / 0 |
+| 4 | 309 (22.2%) | 60 / 0 |
+| **5 (planned)** | **314 (22.6%)** | **65 / 0** |
+| 6 | 319 (23.0%) | 70 / 0 |
+| 7 | 324 (23.3%) | 75 / 0 |
+| 8 | 330 (23.8%) | 81 / 0 |
+
+- **Confirmed:** 4.7 points with 5 samples, against 4.0 on Spider. Of the 65 questions gained, 60 also match on rl-study's altered databases, and none has 0 or nothing as its right answer.
+- **The first query fails far more often:** on 809 questions (58.2%; 579 errors, 230 empty results) against 18.9% on Spider. None of the 809 was right, so again nothing could be lost.
+- **Most retried answers are wrong.** 275 of the 809 get an answer and 65 of those are right (24%). A first query that returns rows is right on 249 of 580 (43%).
+- **Agreement is not a safe signal here.** With 3 or more of 5 samples in agreement 5 of 12 are right, against 11 of 11 on Spider; with fewer, 60 of 263. Both counts of 3 or more are small, but agreement should not be read as "probably right" on hard questions.
 
 ## Running
 
@@ -125,7 +147,7 @@ The fallback can also be scored on answers that are already saved, without a mod
 
 ```bash
 uv run python -m sql_repair.offline --set bird_hint --greedy bird_eval_<id>_predictions.jsonl \
-    --samples samples_run2_<id>.jsonl
+    --samples samples_run2_<id>.jsonl --robust --out results/fallback_bird_hint_run2.json
 ```
 
 Each question is one JSON line with every round's query, the feedback shown, and its score; `--resume FILE` continues an interrupted run.

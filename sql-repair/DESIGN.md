@@ -81,6 +81,10 @@ Sampling only after a failed first query was tried after seeing the Spider resul
 - Also reported: how often the retried answer is right when 3 or more samples agree and when fewer do, since the demo's warning relies on that.
 - Difference from Spider: both the greedy answers and the samples come from the original model on a GPU, not from the `Q8_0` GGUF on CPU, and token counts were not saved.
 
+### Result (2026-12-19)
+
+Confirmed: 5 samples added 65 questions (4.7 points) and lost none; 60 of the 65 also match on the altered databases. The agreement rule did not carry over: 5 of 12 right with 3 or more samples in agreement, against 11 of 11 on Spider. Numbers in the [README](README.md).
+
 ## Out of scope for now
 
 - Training on repair examples. If plain prompting fails, fine-tuning on (failed query, error, fixed query) triples built from rl-study's samples is the next step.
