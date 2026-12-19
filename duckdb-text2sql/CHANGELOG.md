@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Demo
+- When the first query fails or returns no rows, the browser demo samples up to 5 more and shows the result most of them agree on, with a warning when fewer than 3 agree. Measured in [sql-repair](../sql-repair/): Spider-DuckDB validation 66.6% to 70.6% with 5 samples. None of the 10 hand-written questions whose first query fails is fixed by it.
+
 ## 1.1.0 (2026-12-10)
 
 The GRPO adapter is published: [bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo). It continues training run 2 with reinforcement learning (GRPO) and an execution reward. The GGUF and the browser demo still use run 2.
