@@ -4,7 +4,7 @@ Does reinforcement learning teach a small text-to-SQL model to write queries it 
 
 The [duckdb-text2sql](../duckdb-text2sql/) GRPO adapter raised greedy accuracy on Spider-DuckDB validation from 66.0% to 68.4%. Greedy accuracy cannot tell the two explanations apart. pass@k can: if GRPO only sharpens, the GRPO model wins at pass@1 and the model it started from catches up or wins at large k, because sampling enough answers from the starting model already finds what GRPO made likely. This is the test Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") ran on math and code; here it runs on text-to-SQL with execution-verified answers.
 
-Status: the code for Days 1 to 6 is written. The pass@k sampling runs on Kaggle are not finished: run2 is complete, base stopped after 859 of 895 Spider questions and none of BIRD and is being resumed, and grpo is not started, so there is no comparison between models yet. The greedy results below are final.
+Status: the code for Days 1 to 6 is written. The pass@k sampling runs on Kaggle are not finished: base and run2 are complete and grpo is not, so the question of the study is not answered yet. The greedy results below are final.
 
 ## Models and sets
 
@@ -34,12 +34,16 @@ Status: the code for Days 1 to 6 is written. The pass@k sampling runs on Kaggle 
 
 ## pass@k so far
 
-Run 2, 16 samples per question, with 95% bootstrap intervals. base and grpo will be added when their runs finish; the question of the study needs all three.
+16 samples per question, with 95% bootstrap intervals. grpo will be added when its run finishes; the question of the study needs it.
 
-| Set | Questions | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
+| Set | Model | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
 |---|---|---|---|---|---|---|
-| Spider validation | 895 | 55.5% (52.9-58.1) | 65.3% (62.6-68.0) | 71.7% (69.0-74.4) | 76.5% (73.9-79.1) | 80.3% (77.6-82.9) |
-| BIRD dev, with hints | 1,389 | 11.6% (10.3-12.8) | 16.5% (14.9-18.0) | 22.0% (20.2-23.8) | 27.9% (25.8-30.0) | 33.9% (31.5-36.4) |
+| Spider validation (895) | base | 15.5% (14.0-17.1) | 23.6% (21.6-25.6) | 33.2% (30.8-35.7) | 43.4% (40.7-46.3) | 53.1% (49.8-56.3) |
+| | run2 | 55.5% (52.9-58.1) | 65.3% (62.6-68.0) | 71.7% (69.0-74.4) | 76.5% (73.9-79.1) | 80.3% (77.6-82.9) |
+| BIRD dev, with hints (1,389) | base | 2.6% (2.2-3.1) | 4.5% (3.8-5.3) | 7.1% (6.1-8.2) | 10.5% (9.2-12.0) | 14.6% (12.8-16.5) |
+| | run2 | 11.6% (10.3-12.8) | 16.5% (14.9-18.0) | 22.0% (20.2-23.8) | 27.9% (25.8-30.0) | 33.9% (31.5-36.4) |
+
+Fine-tuning (base to run2) is not only sharpening: run2 is ahead at every k, and the gap at pass@16 is still 27.3 points on Spider (24.0 to 30.4) and 19.3 on BIRD (16.9 to 21.7). Per question, run2 newly solves 264 Spider questions that base never solved in 16 samples (169 of them significant by Fisher's exact test) and loses 20 (none significant); on BIRD, 304 against 36 (91 and 1 significant). Its answers are also less varied: 7.1 distinct queries per question on Spider against 15.2. This is the baseline for reading grpo: the open question is whether GRPO, on top of run2, behaves like this or only sharpens.
 
 ## Why run2 fails on BIRD
 
@@ -57,6 +61,7 @@ All 16 sampled answers per question, sorted by what happened when they ran. Thes
 - Of the 5,897 BIRD answers with an unknown column, 53.9% name a column that exists in another table (a missing join or the wrong table), 41.6% a column that exists nowhere, and 4.4% a real column with different spaces or punctuation, such as `examination_date` for `"Examination Date"`.
 - The databases differ a lot: 23.2% of answers are correct on `student_club` and 1.5% on `california_schools`. In `superhero` and `thrombosis_prediction`, more than 40% of all answers name an unknown column.
 - 918 of the 1,389 questions were never solved in 16 samples. For 164 of them no sample ran.
+- Against base, fine-tuning cut syntax errors the most: from 38.6% to 15.7% of BIRD answers, and from 24.8% to 3.7% on Spider. Unknown columns fell much less on BIRD (29.6% to 26.5%), and their causes barely changed: 53.9% exist in another table for both models.
 
 Errors are the visible part: a query that ran after its column name was corrected could still return the wrong rows.
 
@@ -103,7 +108,7 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | Day | Work | Status |
 |---|---|---|
 | 1 | BIRD dev converted to DuckDB as a second, harder set | Done |
-| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Code done; run2 complete, base being resumed from 859 of 2,284 questions, grpo not started |
+| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Code done; base and run2 complete, grpo not started |
 | 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Code done; run planned |
 | 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Code done |
 | 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
