@@ -27,6 +27,10 @@ from .score import CORRECT, EXEC_ERROR, KINDS, NO_SQL
 
 SHOWN_KS = (1, 4, 16)
 
+# Columns of the failures table: what each holds, from score.KINDS. The rest are "other errors".
+FAILURES = {"correct": (CORRECT,), "ran, wrong rows": ("wrong_columns", "wrong_row_count", "wrong_values"),
+            "unknown column": ("unknown_column",), "syntax": ("syntax",), "unknown table": ("unknown_table",)}
+
 
 def _ci(values) -> dict:
     mean, low, high = bootstrap_ci(values)
@@ -164,12 +168,38 @@ def breakdown_table(models: dict[str, list[dict]], field: str, ks=(1, 16)) -> st
     return "\n".join(lines)
 
 
+def failures_table(models: dict[str, list[dict]], field: str) -> str:
+    """Share of all answers that were correct, ran but were wrong, or failed with each kind of error, per
+    group of questions (field = "set", "difficulty" or "db"), every model on the same questions."""
+    lines = []
+    for name in sorted({r["set"] for rs in models.values() for r in rs}):
+        ids, by_id = aligned({m: [r for r in rs if r.get("kinds")] for m, rs in models.items()}, name)
+        groups: dict[str, list[str]] = defaultdict(list)
+        for i in ids:
+            groups[next(iter(by_id.values()))[i][field]].append(i)
+        if not groups or (field != "set" and len(groups) < 2):
+            continue
+        lines += [f"### {name}: why answers fail, by {field}", "",
+                  f"| {field} | model | questions | " + " | ".join(FAILURES) + " | other errors |",
+                  "|---|---|---|" + "---|" * (len(FAILURES) + 1)]
+        for g in sorted(groups, key=lambda g: (-len(groups[g]), g)):
+            for m, recs in by_id.items():
+                kinds = [k for i in groups[g] for k in recs[i]["kinds"]]
+                shares = [sum(k in members for k in kinds) / len(kinds) for members in FAILURES.values()]
+                cells = " | ".join(f"{s:.1%}" for s in [*shares, max(0.0, 1 - sum(shares))])
+                lines.append(f"| {g} | {m} | {len(groups[g])} | {cells} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--baseline", default="base", help="model label the others are compared with")
     ap.add_argument("--by", action="append", default=[], choices=["difficulty", "db"],
                     help="also break pass@1 and pass@16 down by this field (repeatable)")
+    ap.add_argument("--failures", action="append", default=[], choices=["set", "difficulty", "db"],
+                    help="why answers fail, as shares of all answers, by this field (repeatable)")
     ap.add_argument("--transitions", action="append", default=[], metavar="BEFORE:AFTER",
                     help="per-question changes between two models, e.g. run2:grpo (repeatable)")
     ap.add_argument("--robust", action="store_true",
@@ -191,6 +221,8 @@ def main() -> None:
     print(compare_table(models, args.baseline))
     for field in args.by:
         print(breakdown_table(models, field))
+    for field in args.failures:
+        print(failures_table(models, field))
     for pair in args.transitions:
         before, _, after = pair.partition(":")
         for name in sorted({r["set"] for rs in models.values() for r in rs}):

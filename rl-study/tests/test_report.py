@@ -1,6 +1,6 @@
 import json
 
-from rl_study.report import aligned, breakdown_table, compare_table, load, summarize
+from rl_study.report import aligned, breakdown_table, compare_table, failures_table, load, summarize
 
 
 def rec(label, qid, n_correct, n=4, set_="spider_val", distinct=2):
@@ -73,3 +73,16 @@ def test_robust_counts_replace_n_correct_and_the_table_counts_lost_questions():
     assert row == ["m", "spider_val", "6", "2", "33.3%", "1"]
     with pytest.raises(ValueError, match="rl_study.robust"):
         use_robust({"m": [rec("m", "a", 4, n=16)]})
+
+
+def test_failures_table_shares_of_all_answers():
+    def r(label, qid, difficulty, kinds):
+        return {**rec(label, qid, kinds.count("correct")), "difficulty": difficulty, "kinds": kinds}
+    run2 = [r("run2", "a", "simple", ["correct", "wrong_values", "syntax", "timeout"]),
+            r("run2", "b", "hard", ["unknown_column"] * 3 + ["unknown_table"]),
+            rec("run2", "c", 1)]  # scored before kinds existed: left out
+    table = failures_table({"run2": run2}, "difficulty")
+    assert "| simple | run2 | 1 | 25.0% | 25.0% | 0.0% | 25.0% | 0.0% | 25.0% |" in table
+    assert "| hard | run2 | 1 | 0.0% | 0.0% | 75.0% | 0.0% | 25.0% | 0.0% |" in table
+    assert "| spider_val | run2 | 2 | 12.5% |" in failures_table({"run2": run2}, "set")
+    assert failures_table({"run2": run2[:1]}, "difficulty") == ""  # one group: nothing to break down
