@@ -9,6 +9,7 @@ from rl_study.sample import (
     latest_partial,
     parse_args,
     remaining,
+    sample_fitting,
 )
 from rl_study.data import subset
 
@@ -233,3 +234,52 @@ def test_watchdog_ends_a_stuck_process_only(pats, code):
               "w.stop()\ntime.sleep(2)\n")
     r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert r.returncode == code and ("Timeout" in r.stderr) == (code == 1)
+
+
+class FakeGpu:
+    """Fits `room` answers at once; longer prompts need more room (one unit per character)."""
+
+    def __init__(self, room):
+        self.room, self.calls, self.freed = room, [], 0
+
+    def sample(self, prompts, k):
+        self.calls.append((len(prompts), k))
+        if len(prompts) * k * max(map(len, prompts)) > self.room:
+            raise RuntimeError("CUDA out of memory. Tried to allocate 338.00 MiB.")
+        return [[f"{p}{len(self.calls)}.{i}" for i in range(k)] for p in prompts]
+
+    def free(self):
+        self.freed += 1
+
+
+def test_batches_that_fit_are_sampled_as_asked():
+    gpu = FakeGpu(room=64)
+    out = sample_fitting(gpu.sample, list("abcdef"), 16, 4, gpu.free)
+    assert gpu.calls == [(4, 16), (2, 16)] and gpu.freed == 0
+    assert [a[0][0] for a in out] == list("abcdef") and all(len(a) == 16 for a in out)
+
+
+def test_a_batch_that_does_not_fit_is_halved_and_the_next_one_starts_full():
+    gpu = FakeGpu(room=64)
+    prompts = ["aa", "bb", "cc", "dd", "e", "f", "g", "h"]
+    out = sample_fitting(gpu.sample, prompts, 16, 4, gpu.free)
+    assert gpu.calls == [(4, 16), (2, 16), (2, 16), (4, 16)] and gpu.freed == 1
+    assert [a[0].rstrip("0123456789.") for a in out] == prompts
+
+
+def test_one_question_too_long_for_all_its_answers_gets_them_in_parts():
+    gpu = FakeGpu(room=64)
+    (answers,) = sample_fitting(gpu.sample, ["x" * 12], 16, 4, gpu.free)
+    assert len(answers) == len(set(answers)) == 16
+    assert gpu.calls == [(1, 16), (1, 8), (1, 4), (1, 4), (1, 8), (1, 4), (1, 4)]
+
+
+def test_gives_up_when_one_answer_does_not_fit_and_on_other_errors():
+    with pytest.raises(RuntimeError, match="out of memory"):
+        sample_fitting(FakeGpu(room=1).sample, ["xx"], 4, 1)
+
+    def broken(prompts, k):
+        raise RuntimeError("shape mismatch")
+
+    with pytest.raises(RuntimeError, match="shape"):
+        sample_fitting(broken, ["a", "b"], 4, 2)
