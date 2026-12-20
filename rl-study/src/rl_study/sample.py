@@ -17,14 +17,17 @@ partial/ in the results repo every --push-minutes, so a cancelled session loses 
 completes, the file goes to samples/ and its partial copy is removed.
 
 GPU hours are limited, so a run that stops moving ends itself: after --stall-minutes without a scored
-question it prints where every thread is stuck and exits. Run it again to resume.
+question it prints where every thread is stuck and exits. Run it again to resume. A batch that does not
+fit in GPU memory is sampled in halves instead of ending the run.
 """
 
 from __future__ import annotations
 
 import argparse
 import faulthandler
+import gc
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -165,7 +168,34 @@ def remaining(exs: list[dict], set_name: str, done: set[tuple[str, str]]) -> lis
     return [ex for ex in exs if (set_name, ex["id"]) not in done]
 
 
+def sample_fitting(sample, prompts: list[str], k: int, batch: int, free=lambda: None) -> list[list[str]]:
+    """k answers per prompt, `batch` prompts at a time. A batch that does not fit in GPU memory is sampled
+    in halves: fewer prompts, then fewer answers per call. The answers are independent samples, so this
+    changes the speed and not the distribution. `sample(prompts, k)` does the work and `free()` releases
+    cached memory."""
+    out: list[list[str]] = []
+    for s in range(0, len(prompts), batch):
+        part = prompts[s:s + batch]
+        try:
+            out += sample(part, k)
+            continue
+        except RuntimeError as e:  # torch.OutOfMemoryError is one
+            if "out of memory" not in str(e).lower() or (len(part) == 1 and k == 1):
+                raise
+        # outside the except block: the exception would keep the failed call's tensors alive
+        free()
+        print(f"out of GPU memory with {len(part)} questions x {k} answers; trying half", flush=True)
+        if len(part) > 1:
+            out += sample_fitting(sample, part, k, (len(part) + 1) // 2, free)
+        else:
+            halves = [sample_fitting(sample, part, n, 1, free)[0] for n in (k - k // 2, k // 2)]
+            out.append(halves[0] + halves[1])
+    return out
+
+
 def run(args) -> Path:
+    # read when the GPU is first used; keeps freed memory usable for batches of another size
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     import torch
     from text2sql import grpo, sft
     from text2sql.prompt import extract_sql
@@ -183,9 +213,17 @@ def run(args) -> Path:
     model, tok = load(args.model, args.base_model)
     pusher = PartialPusher(args.push_minutes if args.push and not args.smoke else 0, upload_partial)
     guard = Guard()
+
+    def free_memory() -> None:
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
     with open(out, "a") as f:
         for name in args.sets:
-            exs = subset(load_set(name), 4 if args.smoke else args.subset, args.seed)
+            exs = subset(load_set(name), args.subset, args.seed)
+            if args.smoke:  # the longest prompts, so a lack of GPU memory shows up now and not hours in
+                exs = sorted(exs, key=lambda ex: -len(ex["schema"] + ex["question"] + (ex.get("evidence") or "")))[:4]
             todo = remaining(exs, name, skip)
             if skip:
                 print(f"[{label}] {name}: {len(exs) - len(todo)} of {len(exs)} questions already sampled",
@@ -197,8 +235,10 @@ def run(args) -> Path:
                 chunk = todo[s:s + args.chunk]
                 prompts = [sft.prompt_text(tok, ex["schema"], ex["question"], ex.get("evidence", ""))
                            for ex in chunk]
-                texts = grpo.sample(model, tok, prompts, args.k, args.batch, args.max_new_tokens,
-                                    args.temperature)
+                texts = sample_fitting(
+                    lambda part, k: grpo.sample(model, tok, part, k, len(part), args.max_new_tokens,
+                                                args.temperature),
+                    prompts, args.k, args.batch, free_memory)
                 for ex, answers in zip(chunk, texts):
                     watchdog.pat()
                     sqls = [extract_sql(a) for a in answers]
@@ -254,7 +294,7 @@ def parse_args(argv: list[str] | None = None):
     ap.add_argument("--timeout", type=float, default=10.0, help="seconds per query")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", type=Path, help="append to this samples file, skipping questions in it")
-    ap.add_argument("--smoke", action="store_true", help="4 questions per set")
+    ap.add_argument("--smoke", action="store_true", help="only the 4 longest questions per set")
     ap.add_argument("--push", action="store_true", help=f"upload samples and summary to {RESULTS_REPO}")
     ap.add_argument("--push-minutes", type=float, default=10.0,
                     help=f"with --push, upload progress to {PARTIAL}/ this often (0 = only at the end)")
