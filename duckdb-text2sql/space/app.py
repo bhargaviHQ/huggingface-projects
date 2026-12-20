@@ -26,6 +26,8 @@ def run(db_name: str, question: str):
         if a.truncated:
             status += f" (showing the first {demo.MAX_ROWS})"
     status += f" | {a.seconds:.1f} s"
+    if a.note:
+        status += f"\n\n{a.note}"
     table = {"headers": a.columns, "data": a.rows} if a.columns else None
     return a.sql, gr.update(value=table, visible=table is not None), status
 
