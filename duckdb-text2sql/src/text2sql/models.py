@@ -38,13 +38,15 @@ class OpenAICompatBackend:
         self.max_tokens = max_tokens
         self.timeout_s = timeout_s
 
-    def generate(self, schema: str, question: str, gold_sql: str) -> str:
+    def generate(self, schema: str, question: str, gold_sql: str, sampling: dict | None = None) -> str:
+        """Greedy unless `sampling` overrides it, e.g. {"temperature": 1.0, "seed": 1}."""
         body = {
             "model": self.model,
             "messages": [{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": user_prompt(schema, question)}],
             "temperature": 0,
             "max_tokens": self.max_tokens,
+            **(sampling or {}),
         }
         headers = {"Content-Type": "application/json"}
         if self.api_key:
