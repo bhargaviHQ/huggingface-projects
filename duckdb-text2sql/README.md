@@ -170,7 +170,7 @@ LLAMA_SERVER=~/llama.cpp/build/bin/llama-server scripts/run_baseline.sh ~/models
 
 ### Demo
 
-[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. The logic is in `src/text2sql/demo.py` and tested in `tests/test_demo.py`; `space/app.py` is only the interface. Gradio Spaces now need a paid Hugging Face plan, so the hosted demo is the browser version below, live at [bhargavis/duckdb-text2sql](https://huggingface.co/spaces/bhargavis/duckdb-text2sql). To run it locally:
+[`space/`](space/) holds a Gradio app: pick one of the four evaluation databases, ask a question, and see the SQL that run 2 (`Q8_0`) writes and the result of running it. The model runs on CPU with llama.cpp's `llama-server`, set up the same way as for the results above, and the SQL runs in the reward's sandbox with a 100-row cap. When the first query fails or returns no rows, it samples up to 5 more and shows the result most of them agree on, with a note to check the SQL, as the browser version does. The logic is in `src/text2sql/demo.py` and `src/text2sql/resample.py`, tested in `tests/test_demo.py` and `tests/test_resample.py`; `space/app.py` is only the interface. Gradio Spaces now need a paid Hugging Face plan, so the hosted demo is the browser version below, live at [bhargavis/duckdb-text2sql](https://huggingface.co/spaces/bhargavis/duckdb-text2sql). To run it locally:
 
 ```bash
 LLAMA_SERVER=~/llama.cpp/build/bin/llama-server MODEL_PATH=~/models/run2/model-Q8_0.gguf \

@@ -27,6 +27,7 @@ from pathlib import Path
 from .compare import UnsafeQuery, query_table
 from .models import OpenAICompatBackend
 from .prompt import extract_sql
+from .resample import SAMPLING, resample, retry_note
 from .schemas import build_all, schema_ddl
 
 MODEL_REPO = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-gguf"
@@ -45,6 +46,8 @@ SERVER_ARGS = ["-c", "8192", "--jinja", "--reasoning", "off", "-ngl", "0", "--de
 MAX_ROWS = 100
 TIMEOUT_S = 5.0
 MAX_NEW_TOKENS = 256
+RESAMPLES = 5  # queries sampled when the first one fails or returns nothing
+VOTE_ROWS = 10_000  # rows compared between samples, as in sql-repair
 
 # Questions from evals/baseline_v0.jsonl that run 2 (Q8_0) answers correctly.
 EXAMPLES = {
@@ -144,6 +147,7 @@ class Answer:
     columns: list[str] = field(default_factory=list)
     rows: list[list[str]] = field(default_factory=list)
     error: str = ""
+    note: str = ""  # set when the first query failed or returned nothing
     truncated: bool = False
     seconds: float = 0.0
 
@@ -160,20 +164,33 @@ def _cell(v) -> str | int | float | None:
     return str(v)  # lists, structs, maps
 
 
+def _error(e: Exception) -> str:
+    if isinstance(e, UnsafeQuery):
+        return "Not run: the demo only runs a single SELECT query."
+    return str(e).splitlines()[0] if str(e) else type(e).__name__
+
+
 def answer(model, db: Database, question: str) -> Answer:
-    """Generate SQL for the question and run it in the sandbox."""
+    """Generate SQL for the question and run it in the sandbox. If it fails or returns no rows, answer
+    with the result most of up to RESAMPLES sampled queries agree on."""
     start = time.monotonic()
-    sql = extract_sql(model.generate(db.schema, question, ""))
-    out = Answer(sql=sql)
+    out = Answer(sql=extract_sql(model.generate(db.schema, question, "")))
+    columns, rows = [], []
     try:
-        columns, rows = query_table(db.path, sql, timeout_s=TIMEOUT_S, sandbox=True, max_rows=MAX_ROWS + 1)
-    except UnsafeQuery:
-        out.error = "Not run: the demo only runs a single SELECT query."
+        columns, rows = query_table(db.path, out.sql, timeout_s=TIMEOUT_S, sandbox=True, max_rows=MAX_ROWS + 1)
     except Exception as e:  # noqa: BLE001  any DuckDB error is shown to the user
-        out.error = str(e).splitlines()[0] if str(e) else type(e).__name__
-    else:
-        out.columns = columns
-        out.truncated = len(rows) > MAX_ROWS
-        out.rows = [[_cell(v) for v in r] for r in rows[:MAX_ROWS]]
+        out.error = _error(e)
+    if not rows:
+        best = resample(
+            lambda i: extract_sql(model.generate(db.schema, question, "", sampling={**SAMPLING, "seed": i + 1})),
+            # one thread, so a result cut at VOTE_ROWS keeps the same rows every time
+            lambda sql: query_table(db.path, sql, timeout_s=TIMEOUT_S, threads=1, sandbox=True, max_rows=VOTE_ROWS),
+            RESAMPLES)
+        out.note = retry_note(f"failed ({out.error})" if out.error else "returned no rows", best, RESAMPLES)
+        if best:
+            out.sql, (columns, rows), out.error = best.sql, best.result, ""
+    out.columns = columns
+    out.truncated = len(rows) > MAX_ROWS
+    out.rows = [[_cell(v) for v in r] for r in rows[:MAX_ROWS]]
     out.seconds = time.monotonic() - start
     return out

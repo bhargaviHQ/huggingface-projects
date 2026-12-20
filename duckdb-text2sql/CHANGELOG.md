@@ -4,6 +4,7 @@
 
 ### Demo
 - When the first query fails or returns no rows, the browser demo samples up to 5 more and shows the result most of them agree on, and says to check the SQL. Measured in [sql-repair](../sql-repair/) with 5 samples: Spider-DuckDB validation 66.6% to 70.6%, BIRD-DuckDB dev with hints 17.9% to 22.6%. Agreement between samples is not proof: on BIRD, 5 of 12 answers with 3 or more in agreement were right. None of the 10 hand-written questions whose first query fails is fixed by it.
+- The Gradio demo in `space/` does the same.
 
 ## 1.1.0 (2026-12-10)
 
