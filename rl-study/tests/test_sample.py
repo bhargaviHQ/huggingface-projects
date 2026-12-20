@@ -63,7 +63,7 @@ def test_latest_partial_picks_the_newest_file_of_the_label():
 
 
 def test_resume_options_exclude_each_other():
-    assert parse_args(["--model", "base", "--push"]).push_minutes == 20.0
+    assert parse_args(["--model", "base", "--push"]).push_minutes == 10.0
     with pytest.raises(SystemExit):
         parse_args(["--model", "base", "--resume", "x.jsonl", "--resume-hub"])
 
@@ -152,7 +152,7 @@ def test_cancelled_run_resumes_from_the_hub_and_cleans_up(tmp_path, monkeypatch)
     monkeypatch.setattr(sample, "load", lambda spec, base: (None, None))
     monkeypatch.setattr(sample, "load_set", lambda name: exs)
     monkeypatch.setattr(sample, "summarize", lambda records: {})
-    monkeypatch.setattr(sample, "score_samples", lambda ex, sqls, timeout: {"n": len(sqls), "n_correct": 0})
+    monkeypatch.setattr(sample, "score_samples", lambda ex, sqls, timeout, guard: {"n": len(sqls), "n_correct": 0})
     monkeypatch.setattr(sft, "prompt_text", lambda tok, schema, q, ev="": q)
     monkeypatch.setattr(grpo, "sample", lambda m, t, prompts, k, *a: [["x"] * k for _ in prompts])
     monkeypatch.setattr(sample, "hub_files", lambda: list(hub))
@@ -188,3 +188,48 @@ def test_cancelled_run_resumes_from_the_hub_and_cleans_up(tmp_path, monkeypatch)
     assert progress == [3, 5]  # q0 was already there; two chunks of the four missing questions
     assert uploads == [3, 5]  # 50 minutes pass between checks, so each one uploads
     assert hub == {f"samples/{started.name}": "done", "samples/samples_base_20261215-141737.json": "done"}
+
+
+def test_a_failed_progress_upload_does_not_stop_the_run(tmp_path, capsys):
+    from rl_study.sample import PartialPusher
+
+    calls = []
+
+    def upload(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise ConnectionError("hub is down")
+
+    ticks = iter([0, 700, 700, 1400, 1400])
+    pusher = PartialPusher(10, upload, clock=lambda: next(ticks))
+    assert not pusher.maybe(tmp_path) and "hub is down" in capsys.readouterr().out
+    assert pusher.maybe(tmp_path) and len(calls) == 2
+
+
+def test_retry_gives_up_only_after_the_last_try():
+    from rl_study.sample import retry
+
+    waits, calls = [], []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ConnectionError("down")
+        return "ok"
+
+    assert retry(flaky, sleep=waits.append) == "ok" and waits == [30.0, 60.0]
+    with pytest.raises(ZeroDivisionError):
+        retry(lambda: 1 / 0, tries=2, sleep=waits.append)
+
+
+@pytest.mark.parametrize("pats, code", [(1, 1), (8, 0)])
+def test_watchdog_ends_a_stuck_process_only(pats, code):
+    """pats=1: no progress for longer than the limit. pats=8: slow in total, but always moving."""
+    import subprocess
+    import sys
+
+    script = ("import time\nfrom rl_study.sample import Watchdog\nw = Watchdog(1.5 / 60)\n"
+              f"for _ in range({pats}):\n    w.pat()\n    time.sleep({5 if pats == 1 else 0.3})\n"
+              "w.stop()\ntime.sleep(2)\n")
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert r.returncode == code and ("Timeout" in r.stderr) == (code == 1)

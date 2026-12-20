@@ -15,16 +15,22 @@ A Kaggle session can end before a run does. With --push, the samples file is als
 partial/ in the results repo every --push-minutes, so a cancelled session loses at most that much;
 --resume-hub picks up the newest partial file of the same label and continues it. When the run
 completes, the file goes to samples/ and its partial copy is removed.
+
+GPU hours are limited, so a run that stops moving ends itself: after --stall-minutes without a scored
+question it prints where every thread is stuck and exits. Run it again to resume.
 """
 
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
+import sys
 import time
 from pathlib import Path
 
 from .data import SETS, load_set, subset
+from .guard import Guard
 from .report import summarize
 from .score import score_samples
 
@@ -68,9 +74,40 @@ class PartialPusher:
     def maybe(self, path: Path) -> bool:
         if self.every <= 0 or self.clock() - self.last < self.every:
             return False
-        self.upload(path)
         self.last = self.clock()
+        try:
+            self.upload(path)
+        except Exception as e:  # noqa: BLE001 - the next upload holds the same lines and more
+            print(f"progress upload failed, sampling goes on: {type(e).__name__}: {e}", flush=True)
+            return False
         return True
+
+
+class Watchdog:
+    """Ends the process if pat() is not called for `minutes` (0 = never). It runs on a timer outside
+    Python, so it also works when Python itself is stuck."""
+
+    def __init__(self, minutes: float):
+        self.seconds = minutes * 60
+
+    def pat(self) -> None:
+        if self.seconds > 0:
+            faulthandler.dump_traceback_later(self.seconds, exit=True, file=sys.__stderr__)
+
+    def stop(self) -> None:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def retry(fn, tries: int = 5, wait_s: float = 30.0, sleep=time.sleep):
+    """For the last upload, after hours of sampling: a short network problem should not lose it."""
+    for i in range(1, tries + 1):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            if i == tries:
+                raise
+            print(f"try {i} of {tries} failed: {type(e).__name__}: {e}", flush=True)
+            sleep(wait_s * i)
 
 
 def upload_partial(path: Path) -> None:
@@ -141,8 +178,11 @@ def run(args) -> Path:
         print(f"resuming {args.resume.name}" if args.resume else f"no partial file for {label}; starting fresh")
     out = args.resume or RESULTS / f"samples_{label}_{run_id}.jsonl"
     skip = done_ids(args.resume)
+    watchdog = Watchdog(args.stall_minutes)
+    watchdog.pat()
     model, tok = load(args.model, args.base_model)
     pusher = PartialPusher(args.push_minutes if args.push and not args.smoke else 0, upload_partial)
+    guard = Guard()
     with open(out, "a") as f:
         for name in args.sets:
             exs = subset(load_set(name), 4 if args.smoke else args.subset, args.seed)
@@ -150,6 +190,7 @@ def run(args) -> Path:
             if skip:
                 print(f"[{label}] {name}: {len(exs) - len(todo)} of {len(exs)} questions already sampled",
                       flush=True)
+            watchdog.pat()  # the set may have been downloaded just now
             torch.manual_seed(args.seed)
             t0 = time.time()
             for s in range(0, len(todo), args.chunk):
@@ -159,16 +200,20 @@ def run(args) -> Path:
                 texts = grpo.sample(model, tok, prompts, args.k, args.batch, args.max_new_tokens,
                                     args.temperature)
                 for ex, answers in zip(chunk, texts):
+                    watchdog.pat()
                     sqls = [extract_sql(a) for a in answers]
                     rec = {"model": args.model, "label": label, "set": name, "id": ex["id"], "db": ex["db"],
                            "difficulty": ex["difficulty"], "temperature": args.temperature, "sqls": sqls,
-                           **score_samples(ex, sqls, args.timeout)}
+                           **score_samples(ex, sqls, args.timeout, guard)}
                     f.write(json.dumps(rec) + "\n")
                 f.flush()
                 done = s + len(chunk)
                 print(f"[{label}] {name} {done}/{len(todo)}  {(time.time() - t0) / done:.1f}s per question",
                       flush=True)
                 pusher.maybe(out)
+                watchdog.pat()
+    guard.close()
+    watchdog.stop()
     records = [json.loads(line) for line in out.read_text().splitlines()]
     summary = {"model": args.model, "label": label, "run_id": run_id, "args": {
         k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
@@ -181,12 +226,15 @@ def run(args) -> Path:
     if args.push and not args.smoke:
         from huggingface_hub import create_repo, upload_file
 
-        create_repo(RESULTS_REPO, repo_type="dataset", private=True, exist_ok=True)
-        for p in (out, summary_path):
-            upload_file(path_or_fileobj=str(p), path_in_repo=f"samples/{p.name}", repo_id=RESULTS_REPO,
-                        repo_type="dataset")
+        def upload() -> None:
+            create_repo(RESULTS_REPO, repo_type="dataset", private=True, exist_ok=True)
+            for p in (out, summary_path):
+                upload_file(path_or_fileobj=str(p), path_in_repo=f"samples/{p.name}", repo_id=RESULTS_REPO,
+                            repo_type="dataset")
+
+        retry(upload)
         print(f"uploaded to https://huggingface.co/datasets/{RESULTS_REPO} (private)")
-        remove_partial(out.name)
+        retry(lambda: remove_partial(out.name))
     return out
 
 
@@ -208,8 +256,10 @@ def parse_args(argv: list[str] | None = None):
     ap.add_argument("--resume", type=Path, help="append to this samples file, skipping questions in it")
     ap.add_argument("--smoke", action="store_true", help="4 questions per set")
     ap.add_argument("--push", action="store_true", help=f"upload samples and summary to {RESULTS_REPO}")
-    ap.add_argument("--push-minutes", type=float, default=20.0,
+    ap.add_argument("--push-minutes", type=float, default=10.0,
                     help=f"with --push, upload progress to {PARTIAL}/ this often (0 = only at the end)")
+    ap.add_argument("--stall-minutes", type=float, default=30.0,
+                    help="exit after this long without a scored question (0 = never)")
     ap.add_argument("--resume-hub", action="store_true",
                     help=f"continue the newest {PARTIAL}/ file of this label from {RESULTS_REPO}")
     args = ap.parse_args(argv)
