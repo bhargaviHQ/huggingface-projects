@@ -50,16 +50,18 @@ export async function resample({ generate, run, n, onTry = () => {} }) {
   return null;
 }
 
-// Votes from which a retried answer can be trusted. On Spider-DuckDB validation, with 5 samples after a
-// failed first query, 11 of 11 answers with 3 or more votes were right, and 25 of 59 with fewer.
-export const TRUSTED_VOTES = 3;
+// Votes that count as agreement. With 5 samples after a failed first query, answers with 3 or more votes
+// were right on 11 of 11 Spider-DuckDB questions but only 5 of 12 from BIRD, which is harder; with fewer
+// votes, 25 of 59 and 60 of 263. So agreement helps, but never enough to leave out the advice to check.
+export const AGREED_VOTES = 3;
 
 // What the page says about a retry: { text, unsure }. `why` completes "The first query ...".
 export function retryNote(why, best, n) {
   if (!best) return { text: `The first query ${why}. ${n} more tries did not return any rows either.`, unsure: false };
   const text = `The first query ${why}, so the model tried again: ${best.votes} of ${best.tried} new `
     + `${best.tried === 1 ? 'query' : 'queries'} gave this result.`;
-  if (best.votes >= TRUSTED_VOTES) return { text, unsure: false };
-  return { text: `${text} Check the SQL: with this little agreement, fewer than half of the answers were right in tests.`,
-           unsure: true };
+  const reason = best.votes >= AGREED_VOTES
+    ? 'queries that agree can still be wrong, more often so on hard questions.'
+    : 'with this little agreement, about a quarter of the answers were right in tests.';
+  return { text: `${text} Check the SQL: ${reason}`, unsure: true };
 }
