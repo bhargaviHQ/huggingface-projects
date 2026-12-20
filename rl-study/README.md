@@ -41,6 +41,25 @@ Run 2, 16 samples per question, with 95% bootstrap intervals. base and grpo will
 | Spider validation | 895 | 55.5% (52.9-58.1) | 65.3% (62.6-68.0) | 71.7% (69.0-74.4) | 76.5% (73.9-79.1) | 80.3% (77.6-82.9) |
 | BIRD dev, with hints | 1,389 | 11.6% (10.3-12.8) | 16.5% (14.9-18.0) | 22.0% (20.2-23.8) | 27.9% (25.8-30.0) | 33.9% (31.5-36.4) |
 
+## Why run2 fails on BIRD
+
+All 16 sampled answers per question, sorted by what happened when they ran. These are samples at temperature 1.0, not greedy answers.
+
+| Questions | Count | Correct | Ran, wrong rows | Unknown column | Syntax error | Unknown table | Other errors |
+|---|---|---|---|---|---|---|---|
+| Spider validation | 895 | 55.5% | 17.1% | 14.3% | 3.7% | 5.4% | 3.9% |
+| BIRD dev, with hints | 1,389 | 11.6% | 25.8% | 26.5% | 15.7% | 11.0% | 9.4% |
+| BIRD, simple | 861 | 17.3% | 29.8% | 23.8% | 11.0% | 9.9% | 8.2% |
+| BIRD, moderate | 406 | 2.5% | 19.6% | 31.2% | 22.0% | 12.9% | 11.7% |
+| BIRD, challenging | 122 | 1.4% | 18.1% | 30.2% | 27.6% | 12.9% | 9.9% |
+
+- On BIRD most answers (62.7%) do not run at all, against 27.3% on Spider. As questions get harder, syntax errors grow the most, from 11.0% to 27.6%.
+- Of the 5,897 BIRD answers with an unknown column, 53.9% name a column that exists in another table (a missing join or the wrong table), 41.6% a column that exists nowhere, and 4.4% a real column with different spaces or punctuation, such as `examination_date` for `"Examination Date"`.
+- The databases differ a lot: 23.2% of answers are correct on `student_club` and 1.5% on `california_schools`. In `superhero` and `thrombosis_prediction`, more than 40% of all answers name an unknown column.
+- 918 of the 1,389 questions were never solved in 16 samples. For 164 of them no sample ran.
+
+Errors are the visible part: a query that ran after its column name was corrected could still return the wrong rows.
+
 ## Do GRPO's greedy gains survive the check?
 
 duckdb-text2sql reported GRPO (v1.1) gains over run2 with greedy decoding, each with an exact McNemar test. `python -m rl_study.greedy --hub` reruns every correct greedy answer on the altered databases and repeats the test counting only robust answers:
@@ -68,6 +87,7 @@ uv run python -m rl_study.report results/samples_*.jsonl --baseline base \
 ```
 
 - `--by` splits pass@1 and pass@16 by BIRD difficulty or by database.
+- `--failures set`, `--failures difficulty` or `--failures db` shows why answers fail, as shares of all answers. `uv run python -m rl_study.columns results/samples_*.jsonl` looks up the column names that do not exist: in another table, spelled differently, or invented. Both take a few seconds. With only one model's file, pass `--baseline run2` (its label) to the report.
 - `--transitions BEFORE:AFTER` sorts every question into newly solved, lost, sharpened, dulled, unchanged or never solved, and counts how many of those changes pass a Fisher exact test (with 16 samples, 0 to 3 correct is still noise; 0 to 5 is not). It also reports how many questions each model solves at least once: if GRPO only sharpens, what it solves is a subset of what run2 already solved.
 - `uv run --group plot python -m rl_study.plot results/samples_*.jsonl --out results/passk.png` draws the pass@k curves, one panel per set, with 95% bands. With 2B runs in the files, each size gets its own row of panels on a shared y axis; a stage keeps its color at both sizes and the 2B lines are dashed.
 - `uv run python -m rl_study.sizes results/samples_*.jsonl --effect 0.8B=run2:grpo --effect 2B=run2-2b:grpo-2b --json results/sizes.json` gives the effect of GRPO at each size and k, and 2B minus 0.8B, on the questions all four models answered. Add `--effect SFT-0.8B=base:run2` and so on to compare SFT the same way.
