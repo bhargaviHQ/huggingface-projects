@@ -26,6 +26,10 @@ import sqlglot
 from text2sql.compare import UnsafeQuery, results_match, run_query
 from text2sql.reward import gold_rows
 
+from .guard import Guard, Hung
+
+START_S = 60.0  # allowance on top of the query timeouts: starting a worker, imports, a slow disk
+
 NO_SQL, EXEC_ERROR, WRONG, CORRECT = "no_sql", "exec_error", "wrong_result", "correct"
 
 # (kind, pattern on the first line of the error message), first match wins
@@ -99,14 +103,35 @@ def score_one(db_path: str, gold_sql: str, ordered: bool, sql: str, timeout_s: f
     return Scored(WRONG, result_key(pred, ordered), wrong_kind(gold, pred))
 
 
-def score_samples(ex: dict, sqls: list[str], timeout_s: float = 10.0) -> dict:
-    """Per-question record: statuses in sample order, n_correct and the two diversity counts."""
+def score_samples(ex: dict, sqls: list[str], timeout_s: float = 10.0, guard: Guard | None = None) -> dict:
+    """Per-question record: statuses in sample order, n_correct and the two diversity counts. With a
+    guard, an answer that hangs the parser or ignores its timeout counts as a timeout, and is printed."""
+
+    def run(fn, *args):
+        return guard.call(fn, *args, limit_s=2 * timeout_s + START_S) if guard else fn(*args)
+
+    def hung(sql: str, e: Hung) -> Scored:
+        print(f"killed while scoring {ex.get('id')}: {e}; counted as a timeout: {sql!r}", flush=True)
+        return Scored(EXEC_ERROR, None, "timeout")
+
     cache: dict[str, Scored] = {}
+    seen: dict[str, str] = {}
     scored = []
     for sql in sqls:
-        key = normalize_sql(sql) if sql.strip() else ""
+        if sql in seen:  # the same text again: no second parse
+            scored.append(cache[seen[sql]])
+            continue
+        try:
+            key = run(normalize_sql, sql) if sql.strip() else ""
+        except Hung as e:
+            key = sql.lower()
+            cache[key] = hung(sql, e)
         if key not in cache:
-            cache[key] = score_one(ex["db_path"], ex["gold_sql"], ex["ordered"], sql, timeout_s)
+            try:
+                cache[key] = run(score_one, ex["db_path"], ex["gold_sql"], ex["ordered"], sql, timeout_s)
+            except Hung as e:
+                cache[key] = hung(sql, e)
+        seen[sql] = key
         scored.append(cache[key])
     return {
         "statuses": [s.status for s in scored],
