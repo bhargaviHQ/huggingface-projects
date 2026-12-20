@@ -54,10 +54,11 @@ test('null when nothing returns rows, after trying every sample', async () => {
   assert.deepEqual(s.ran, ['bad', 'empty']);
 });
 
-test('retryNote warns when few queries agree', () => {
+test('retryNote always says to check a retried answer, and gives the reason', () => {
   const weak = retryNote('returned no rows', { votes: 2, tried: 5 }, 5);
-  assert.ok(weak.unsure && weak.text.includes('2 of 5 new queries') && weak.text.includes('Check the SQL'));
+  assert.ok(weak.unsure && weak.text.includes('2 of 5 new queries') && weak.text.includes('Check the SQL: with this little agreement'));
   const strong = retryNote('returned no rows', { votes: 3, tried: 3 }, 5);
-  assert.ok(!strong.unsure && !strong.text.includes('Check'));
+  assert.ok(strong.unsure && strong.text.includes('Check the SQL: queries that agree can still be wrong'));
+  assert.ok(!retryNote('failed (x)', null, 5).unsure);
   assert.ok(retryNote('failed (x)', null, 5).text.includes('5 more tries'));
 });
