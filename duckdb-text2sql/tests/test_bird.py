@@ -117,3 +117,17 @@ def test_by_difficulty():
             {"set": "a", "difficulty": "challenging", "correct": True},
             {"set": "b", "difficulty": "simple", "correct": False}]
     assert by_difficulty(recs) == {"a": {"challenging": 100.0, "simple": 50.0}, "b": {"simple": 0.0}}
+
+
+def test_build_recovers_text_numbers_only_when_asked(sqlite_db, tmp_path):
+    raw = tmp_path / "raw"
+    (raw / "dev_databases" / "football").mkdir(parents=True)
+    sqlite_db.rename(raw / "dev_databases" / "football" / "football.sqlite")
+    age = "SELECT name, STRFTIME('%Y', '2000-01-01') - STRFTIME('%Y', born) FROM player WHERE born IS NOT NULL"
+    (raw / "dev.json").write_text(json.dumps([{"question_id": 0, "db_id": "football", "question": "Age in 2000?",
+                                               "evidence": "", "difficulty": "simple", "SQL": age}]))
+    v1 = bird.build(raw, tmp_path / "v1")["validation"]
+    assert v1["status"] == {"duckdb_error": 1}
+    report = bird.build(raw, tmp_path / "tn", text_numbers=True)["validation"]
+    assert report["status"] == {"verified": 1}
+    assert report["verified_with_rewrite"]["text_to_number"] == 1
