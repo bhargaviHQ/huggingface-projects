@@ -241,7 +241,10 @@ python -m text2sql.grpo train --scan grpo_scan_20261204-031723.jsonl --scan grpo
 - Every 100 steps the checkpoint (adapter, optimizer and scheduler state, `trainer_state.json`) is pushed to the private repository `bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo-steps`, and its commit is tagged `step-100`, `step-200`, and so on. `repo@step-200` then loads the adapter as it was at step 200, in `rl-study` or with `--adapter`. The v1.1 adapter on the main branch of the GRPO repository is not touched.
 - At each checkpoint, 300 Spider validation questions (a fixed random subset) are scored greedily and added to `heldout.json` in the checkpoint, starting with run 2 at step 0. They are for watching the run, not for picking a checkpoint.
 - A Kaggle session ends after 12 hours. `--resume` (with the same other options) downloads the latest pushed checkpoint and continues from its step, with the optimizer state, the learning-rate schedule and the log so far.
-- With `--max-steps` beyond one pass, the questions repeat.
+- With `--max-steps` beyond one pass, the questions repeat. The learning rate is constant after warmup, so a run can also be split: `--max-steps 400` first, then `--max-steps 600 --resume`.
+- A run without `--resume` refuses to start when the checkpoint repository already has checkpoints, so two runs cannot mix under the same tags.
+- A failed push is tried again, right away and after the next checkpoint, and does not end the training. A sampled query that hangs is killed and scores 0. A run that makes no progress for 30 minutes (`--stall-minutes`) ends itself to save GPU hours.
+- With `--smoke --push`, a few steps push checkpoints to `<checkpoint-repo>-smoke`; adding `--resume` then continues from them. This tests uploads and resuming before a long run.
 
 #### Reward-gaming monitors
 

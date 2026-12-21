@@ -9,6 +9,9 @@
 ### Data
 - `python -m text2sql.bird --text-numbers` rewrites SQLite's implicit conversions between text and numbers and recovers 40 of the 64 BIRD dev questions rejected with a DuckDB error. Off by default: the published BIRD-DuckDB dataset is still v1 (1,389 questions).
 
+### Training
+- Long GRPO runs survive a failed checkpoint push and a hanging query, end themselves after 30 minutes without progress, and refuse to mix with an earlier run's checkpoints. The smoke test covers pushing and resuming. No long run has been done yet.
+
 ## 1.1.0 (2026-12-10)
 
 The GRPO adapter is published: [bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo](https://huggingface.co/bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo). It continues training run 2 with reinforcement learning (GRPO) and an execution reward. The GGUF and the browser demo still use run 2.
