@@ -4,7 +4,7 @@ Does reinforcement learning teach a small text-to-SQL model to write queries it 
 
 The [duckdb-text2sql](../duckdb-text2sql/) GRPO adapter raised greedy accuracy on Spider-DuckDB validation from 66.0% to 68.4%. Greedy accuracy cannot tell the two explanations apart. pass@k can: if GRPO only sharpens, the GRPO model wins at pass@1 and the model it started from catches up or wins at large k, because sampling enough answers from the starting model already finds what GRPO made likely. This is the test Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") ran on math and code; here it runs on text-to-SQL with execution-verified answers.
 
-Status: the code for Days 1 to 6 is written. The pass@k sampling runs on Kaggle are not finished: base and run2 are complete and grpo is not, so the question of the study is not answered yet. The greedy results below are final.
+Status: the code for Days 1 to 6 is written. The pass@k runs for base, run2 and grpo are complete. At 0.8B, GRPO only sharpens: it gains at pass@1 and the gain is gone by pass@16 (see [The answer at 0.8B](#the-answer-at-08b)). The checkpoint, 2B and robustness runs are still to do. The greedy results below are final.
 
 ## Models and sets
 
@@ -32,18 +32,37 @@ Status: the code for Days 1 to 6 is written. The pass@k sampling runs on Kaggle 
 - **Across sizes.** The effect of GRPO is grpo minus run2 in pass@k, per question, at each k. It is measured at 0.8B and at 2B on the same questions, each with a paired bootstrap interval, and the two are compared with a bootstrap of the per-question difference between them. The summary per size is the first k at which the gain is gone. If RL only sharpens, that k is small at both sizes; if the larger model gains at every k, RL may be finding answers it could not sample before.
 - **Along the GRPO run.** The longer GRPO run in duckdb-text2sql pushes a checkpoint every 100 steps. Each is sampled on a fixed subset of 300 questions per set, with run2 as step 0, to see when questions are first solved and whether pass@16 falls while pass@1 rises.
 
-## pass@k so far
+## pass@k
 
-16 samples per question, with 95% bootstrap intervals. grpo will be added when its run finishes; the question of the study needs it.
+16 samples per question, with 95% bootstrap intervals.
 
 | Set | Model | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
 |---|---|---|---|---|---|---|
 | Spider validation (895) | base | 15.5% (14.0-17.1) | 23.6% (21.6-25.6) | 33.2% (30.8-35.7) | 43.4% (40.7-46.3) | 53.1% (49.8-56.3) |
 | | run2 | 55.5% (52.9-58.1) | 65.3% (62.6-68.0) | 71.7% (69.0-74.4) | 76.5% (73.9-79.1) | 80.3% (77.6-82.9) |
+| | grpo | 62.1% (59.4-64.7) | 69.6% (66.9-72.3) | 74.5% (71.8-77.1) | 78.0% (75.3-80.6) | 80.3% (77.6-83.0) |
 | BIRD dev, with hints (1,389) | base | 2.6% (2.2-3.1) | 4.5% (3.8-5.3) | 7.1% (6.1-8.2) | 10.5% (9.2-12.0) | 14.6% (12.8-16.5) |
 | | run2 | 11.6% (10.3-12.8) | 16.5% (14.9-18.0) | 22.0% (20.2-23.8) | 27.9% (25.8-30.0) | 33.9% (31.5-36.4) |
+| | grpo | 15.2% (13.7-16.8) | 20.2% (18.4-22.0) | 25.1% (23.1-27.1) | 29.8% (27.6-32.1) | 34.3% (31.9-36.8) |
 
-Fine-tuning (base to run2) is not only sharpening: run2 is ahead at every k, and the gap at pass@16 is still 27.3 points on Spider (24.0 to 30.4) and 19.3 on BIRD (16.9 to 21.7). Per question, run2 newly solves 264 Spider questions that base never solved in 16 samples (169 of them significant by Fisher's exact test) and loses 20 (none significant); on BIRD, 304 against 36 (91 and 1 significant). Its answers are also less varied: 7.1 distinct queries per question on Spider against 15.2. This is the baseline for reading grpo: the open question is whether GRPO, on top of run2, behaves like this or only sharpens.
+Fine-tuning (base to run2) is not only sharpening: run2 is ahead at every k, and the gap at pass@16 is still 27.3 points on Spider (24.0 to 30.4) and 19.3 on BIRD (16.9 to 21.7). Per question, run2 newly solves 264 Spider questions that base never solved in 16 samples (169 of them significant by Fisher's exact test) and loses 20 (none significant); on BIRD, 304 against 36 (91 and 1 significant). Its answers are also less varied: 7.1 distinct queries per question on Spider against 15.2. This is the baseline for reading grpo.
+
+## The answer at 0.8B
+
+GRPO minus run2, per question, with a paired bootstrap (95%):
+
+| Set | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
+|---|---|---|---|---|---|
+| Spider validation | +6.5 (+5.4 to +7.6) | +4.3 (+3.1 to +5.4) | +2.7 (+1.5 to +4.0) | +1.5 (+0.1 to +2.9) | +0.0 (-1.8 to +1.8) |
+| BIRD dev, with hints | +3.7 (+3.1 to +4.3) | +3.7 (+2.9 to +4.5) | +3.1 (+2.1 to +4.1) | +1.9 (+0.7 to +3.2) | +0.4 (-1.3 to +2.2) |
+
+- GRPO sharpens and does not widen. Its gain falls as k grows and is gone at pass@16 on both sets. Fine-tuning, from base to run2, kept a gap of 19 to 27 points there.
+- Each model solves the same 719 Spider questions at least once in 16 samples. GRPO newly solves 33 and loses 33 (6 and 3 significant by Fisher's exact test). On BIRD it is 78 against 72 (6 and 1), and 477 questions solved against 471.
+- The gain is in reliability: 373 Spider questions and 258 BIRD questions are answered right more often (57 and 39 significant).
+- Answers are less varied: 5.4 distinct queries per question on Spider against 7.1 for run2, and 11.1 against 13.1 on BIRD. That is what sharpening looks like.
+- GRPO has fewer errors of every main kind on BIRD: unknown columns 26.5% to 23.6% of answers, syntax 15.7% to 13.4%, unknown tables 11.0% to 7.8%. Answers that run but return the wrong rows rise from 25.8% to 30.2%.
+
+This is one GRPO run at one size, scored without the check for answers right by accident. The longer run with checkpoints and the 2B replication test whether the result holds.
 
 ## Why run2 fails on BIRD
 
@@ -108,7 +127,7 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | Day | Work | Status |
 |---|---|---|
 | 1 | BIRD dev converted to DuckDB as a second, harder set | Done |
-| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Code done; base and run2 complete, grpo not started |
+| 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Done for base, run2 and grpo; the effect of GRPO is sharpening only |
 | 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Code done; run planned |
 | 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Code done |
 | 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
