@@ -202,6 +202,76 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
     return expr, applied
 
 
+_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
+
+
+def _is_text(node: exp.Expression) -> bool:
+    return node.type is not None and node.type.is_type(*exp.DataType.TEXT_TYPES)
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _as_text(node: exp.Expression) -> bool:
+    """Turn a numeric literal into the same text; False if `node` is not one."""
+    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal) and node.this.is_number:
+        node.replace(exp.Literal.string(f"-{node.this.this}"))
+        return True
+    if isinstance(node, exp.Literal) and node.is_number:
+        node.replace(exp.Literal.string(node.this))
+        return True
+    return False
+
+
+def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """SQLite converts between text and numbers where DuckDB raises an error. Needs an expression
+    annotated with column types (the typed and qualified transpile methods).
+
+    - text_to_number: arithmetic, AVG or SUM on text, such as strftime('%Y', a) - strftime('%Y', b)
+      for an age. SQLite reads the text as a number; here it becomes TRY_CAST(... AS DOUBLE).
+    - number_to_text: a text column compared with a number, as in `Low Grade` = 9. SQLite gives the
+      number the column's text affinity and compares text; here the number becomes a string.
+    Where SQLite would answer differently (text that is not a number, numbers stored in a column
+    declared numeric), execution verification rejects the rewrite.
+    """
+    applied: list[str] = []
+
+    def note(name: str) -> None:
+        if name not in applied:
+            applied.append(name)
+
+    def to_number(node: exp.Expression) -> None:
+        if node.is_string and _is_number(node.this):  # '1999' - year: write the number itself
+            node.replace(exp.Literal.number(node.this.strip()))
+        else:
+            node.replace(exp.TryCast(this=node.copy(), to=exp.DataType.build("DOUBLE")))
+        note("text_to_number")
+
+    for node in list(expr.find_all(*_ARITHMETIC)):
+        for side in (node.this, node.expression):
+            if _is_text(side):
+                to_number(side)
+    for agg in list(expr.find_all(exp.Avg, exp.Sum)):
+        if _is_text(agg.this) and not isinstance(agg.this, _ARITHMETIC):  # those are fixed above
+            to_number(agg.this)
+    for node in list(expr.find_all(*_COMPARISONS)):
+        for col, other in ((node.this, node.expression), (node.expression, node.this)):
+            if isinstance(col, exp.Column) and _is_text(col) and _as_text(other):
+                note("number_to_text")
+    for node in list(expr.find_all(exp.Between, exp.In)):
+        if isinstance(node.this, exp.Column) and _is_text(node.this):
+            values = [node.args.get("low"), node.args.get("high")] if isinstance(node, exp.Between) else node.expressions
+            if any([_as_text(v) for v in values if v is not None]):
+                note("number_to_text")
+    return expr, applied
+
+
 def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> str:
     """SQLite -> DuckDB.
 
@@ -214,9 +284,10 @@ def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> st
     return transpile_with_fixes(sql, method, schema)[0]
 
 
-def transpile_with_fixes(sql: str, method: str = "plain",
-                         schema: dict | None = None) -> tuple[str, list[str]]:
-    """Like transpile(), also returning which SQLite-quirk rewrites were applied."""
+def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = None,
+                         text_numbers: bool = False) -> tuple[str, list[str]]:
+    """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
+    fix_text_numbers to the typed and qualified methods."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
     if schema:
@@ -225,6 +296,9 @@ def transpile_with_fixes(sql: str, method: str = "plain",
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
+        if text_numbers:
+            expr, more = fix_text_numbers(expr)
+            applied += more
     return expr.sql("duckdb"), applied
 
 
@@ -326,8 +400,10 @@ def _readable(sql: str, gold: list, duck_path: Path, ordered: bool) -> str | Non
 
 
 def verify_example(ex_id: str, db_id: str, question: str, sqlite_sql: str,
-                   sqlite_path: Path, duck_path: Path, schema: dict | None = None) -> Result:
-    """Try each transpile method in order; keep the first DuckDB query whose result matches SQLite."""
+                   sqlite_path: Path, duck_path: Path, schema: dict | None = None,
+                   text_numbers: bool = False) -> Result:
+    """Try each transpile method in order; keep the first DuckDB query whose result matches SQLite.
+    text_numbers: also rewrite SQLite's implicit conversions between text and numbers."""
     r = Result(ex_id, db_id, question.strip(), sqlite_sql.strip(), None, is_ordered(sqlite_sql), "")
     try:
         gold = run_sqlite(sqlite_path, sqlite_sql)
@@ -339,7 +415,7 @@ def verify_example(ex_id: str, db_id: str, question: str, sqlite_sql: str,
         schema = duckdb_schema(duck_path)
     for method in TRANSPILE_METHODS:
         try:
-            sql, applied = transpile_with_fixes(sqlite_sql, method, schema)
+            sql, applied = transpile_with_fixes(sqlite_sql, method, schema, text_numbers)
         except Exception as e:
             r.status, r.error = "transpile_error", str(e).splitlines()[0][:300]
             continue

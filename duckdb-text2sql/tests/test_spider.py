@@ -156,3 +156,50 @@ def tie_db(tmp_path):
 ])
 def test_limit_tie(tie_db, sql, tie):
     assert spider.limit_tie(sql, tie_db) is tie
+
+
+@pytest.fixture
+def text_dbs(tmp_path):
+    """Text columns holding numbers, as in BIRD: grades with 'K', years and lab values as text."""
+    sqlite_path, duck_path = tmp_path / "t.sqlite", tmp_path / "t.duckdb"
+    con = sqlite3.connect(sqlite_path)
+    con.executescript("""
+        CREATE TABLE school (id INT, low_grade TEXT, born TEXT, score TEXT);
+        INSERT INTO school VALUES (1, 'K', '1990-05-01', '7.5'), (2, '9', '1985-01-20', '12'),
+                                  (3, '9', '2001-11-30', '3');
+    """)
+    con.commit()
+    con.close()
+    copy_sqlite_to_duckdb(sqlite_path, duck_path)
+    return sqlite_path, duck_path
+
+
+@pytest.mark.parametrize("sql, rewrite", [
+    ("SELECT id FROM school WHERE low_grade = 9", "number_to_text"),
+    ("SELECT id FROM school WHERE low_grade IN (9, 10)", "number_to_text"),
+    ("SELECT AVG(score) FROM school", "text_to_number"),
+    ("SELECT id, STRFTIME('%Y', '2020-01-01') - STRFTIME('%Y', born) FROM school", "text_to_number"),
+    ("SELECT id, '2000' - STRFTIME('%Y', born) FROM school", "text_to_number"),
+])
+def test_text_numbers_recovers_sqlite_conversions(text_dbs, sql, rewrite):
+    assert verify_example("x", "t", "q?", sql, *text_dbs).status != "verified"  # v1 behaviour
+    r = verify_example("x", "t", "q?", sql, *text_dbs, text_numbers=True)
+    assert r.status == "verified", r.error
+    assert rewrite in r.rewrites
+
+
+def test_text_numbers_writes_numbers_as_numbers():
+    sql, applied = spider.transpile_with_fixes(
+        "SELECT AVG(2000 - STRFTIME('%Y', born)), '1999' - STRFTIME('%Y', born) FROM school", "qualified",
+        {"school": {"born": "VARCHAR"}}, text_numbers=True)
+    assert applied == ["text_to_number"]
+    assert "1999 - TRY_CAST(" in sql and "'1999'" not in sql
+    assert "AVG(TRY_CAST(2000" not in sql  # arithmetic already fixed is not cast again
+
+
+def test_text_numbers_leaves_number_columns_and_function_results_alone():
+    schema = {"school": {"id": "BIGINT", "born": "VARCHAR"}}
+    sql, applied = spider.transpile_with_fixes(
+        "SELECT id + 1 FROM school WHERE id = 9 AND STRFTIME('%Y', born) = 1990", "qualified", schema,
+        text_numbers=True)
+    assert applied == [] and "= 1990" in sql  # SQLite compares a function result with 1990 as is
