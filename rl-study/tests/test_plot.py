@@ -66,3 +66,19 @@ def test_plot_writes_a_figure(tmp_path):
     assert out.stat().st_size > 10_000
     two = {**MODELS, "base-2b": [{**r, "label": "base-2b"} for r in MODELS["base"]]}
     assert plot(two, tmp_path / "g.png").stat().st_size > out.stat().st_size
+
+
+def test_panels_follow_the_readme_order_with_readable_titles(tmp_path, monkeypatch):
+    pytest.importorskip("matplotlib")
+    import matplotlib.axes
+
+    from rl_study.plot import plot
+
+    titles = []
+    real = matplotlib.axes.Axes.set_title
+    monkeypatch.setattr(matplotlib.axes.Axes, "set_title",
+                        lambda ax, label, *a, **kw: titles.append(label) or real(ax, label, *a, **kw))
+    recs = [{"label": "run2", "set": s, "id": "q", "n": 4, "n_correct": 1, "db": "x", "difficulty": "d"}
+            for s in ("bird_hint", "other", "spider_val")]
+    plot({"run2": recs}, tmp_path / "p.png")
+    assert titles == ["Spider validation (1 questions)", "BIRD dev, with hints (1 questions)", "other (1 questions)"]

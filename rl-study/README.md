@@ -36,6 +36,8 @@ Status: the code for Days 1 to 6 is written. The pass@k runs for base, run2 and 
 
 16 samples per question, with 95% bootstrap intervals.
 
+![pass@k for base, run2 and grpo on Spider validation and BIRD dev with hints](figures/passk.png)
+
 | Set | Model | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
 |---|---|---|---|---|---|---|
 | Spider validation (895) | base | 15.5% (14.0-17.1) | 23.6% (21.6-25.6) | 33.2% (30.8-35.7) | 43.4% (40.7-46.3) | 53.1% (49.8-56.3) |
@@ -62,7 +64,28 @@ GRPO minus run2, per question, with a paired bootstrap (95%):
 - Answers are less varied: 5.4 distinct queries per question on Spider against 7.1 for run2, and 11.1 against 13.1 on BIRD. That is what sharpening looks like.
 - GRPO has fewer errors of every main kind on BIRD: unknown columns 26.5% to 23.6% of answers, syntax 15.7% to 13.4%, unknown tables 11.0% to 7.8%. Answers that run but return the wrong rows rise from 25.8% to 30.2%.
 
-This is one GRPO run at one size, scored without the check for answers right by accident. The longer run with checkpoints and the 2B replication test whether the result holds.
+### Does it hold for answers right by accident?
+
+Every correct answer of the three runs was rerun on altered copies of its database (see Method), and only answers that stayed correct count below. About 5 minutes on a laptop.
+
+| Model | Spider: correct samples | fragile | BIRD: correct samples | fragile |
+|---|---|---|---|---|
+| base | 2,221 | 42 (1.9%) | 589 | 18 (3.1%) |
+| run2 | 7,953 | 92 (1.2%) | 2,571 | 95 (3.7%) |
+| grpo | 8,889 | 119 (1.3%) | 3,388 | 160 (4.7%) |
+
+GRPO minus run2, counting only robust answers:
+
+| Set | pass@1 | pass@2 | pass@4 | pass@8 | pass@16 |
+|---|---|---|---|---|---|
+| Spider validation | +6.3 (+5.3 to +7.5) | +4.1 (+2.9 to +5.2) | +2.6 (+1.4 to +3.8) | +1.4 (-0.1 to +2.7) | +0.0 (-1.8 to +1.8) |
+| BIRD dev, with hints | +3.4 (+2.8 to +4.0) | +3.4 (+2.6 to +4.1) | +2.8 (+1.8 to +3.7) | +1.7 (+0.5 to +2.9) | +0.6 (-1.2 to +2.4) |
+
+- The answer does not change: the gain shrinks with k and is gone at pass@16. Both models still solve the same number of Spider questions at least once (712 each).
+- GRPO's BIRD answers are a little more often right by accident (4.7% of correct samples against 3.7%), which takes 0.3 points off its pass@1 gain there.
+- Fine-tuning keeps its gap at pass@16 with robust answers too: +27.8 points on Spider (24.6 to 30.9) and +17.9 on BIRD (15.6 to 20.3).
+
+This is one GRPO run at one size. The longer run with checkpoints and the 2B replication test whether the result holds.
 
 ## Why run2 fails on BIRD
 
