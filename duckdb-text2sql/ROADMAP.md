@@ -92,7 +92,8 @@ Spider questions are short and its databases small; BIRD has real databases, wid
 - [x] Evaluation with and without BIRD's hint, per difficulty (`bird_eval.py`, Kaggle notebook)
 - [x] Published as [bhargavis/bird-duckdb](https://huggingface.co/datasets/bhargavis/bird-duckdb), tag `v1`
 - [x] Greedy scores for the base model, run 2 and the GRPO adapter: 8.1%, 17.9% and 19.7% with hints; 3.6%, 11.7% and 12.8% without
-- [ ] Recover the text-to-number arithmetic cases (most of the 64 DuckDB errors) with a type-aware rewrite
+- [x] Recover the text-to-number arithmetic cases with a type-aware rewrite: `--text-numbers` recovers 40 of the 64 DuckDB errors, v1 questions unchanged
+- [ ] Decide whether to publish the 1,429-question build as v2 (all results so far are on v1)
 
 ## Known limitations
 
