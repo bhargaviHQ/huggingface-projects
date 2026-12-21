@@ -39,6 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import sft
+from .longrun import retry
 from .reward import execution_reward, score
 
 HUB_REPO = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo"
@@ -234,12 +235,28 @@ def download_checkpoint(repo: str, step: int, out_dir: Path) -> Path:
 
 def checkpoint_callback(evaluate=None, upload=None, heldout: list[dict] | None = None):
     """A TrainerCallback that, after each checkpoint is written, scores the held-out questions (evaluate),
-    adds the result to heldout.json in the checkpoint, and pushes the checkpoint (upload). Either may be None."""
+    adds the result to heldout.json in the checkpoint, and pushes the checkpoint (upload). Either may be None.
+    A push that keeps failing does not end the training: it is tried again after the next checkpoint and
+    at the end, for as long as the folder is on disk (the last two are)."""
     from transformers import TrainerCallback
 
     class HubCheckpoints(TrainerCallback):
         def __init__(self):
             self.heldout = list(heldout or [])
+            self.unsent: list[tuple[Path, int]] = []
+
+        def send(self):
+            left = []
+            for folder, step in self.unsent:
+                if not folder.exists():
+                    print(f"checkpoint {step} was never pushed and is gone from disk", flush=True)
+                    continue
+                try:
+                    retry(lambda: upload(folder, step), tries=3)
+                except Exception as e:  # noqa: BLE001 - hours of training matter more than one push
+                    print(f"checkpoint {step} not pushed, training goes on: {type(e).__name__}: {e}", flush=True)
+                    left.append((folder, step))
+            self.unsent = left
 
         def on_save(self, args, state, control, model=None, **_):
             folder = Path(args.output_dir) / f"checkpoint-{state.global_step}"
@@ -250,7 +267,11 @@ def checkpoint_callback(evaluate=None, upload=None, heldout: list[dict] | None =
                 model.train(was_training)
             (folder / "heldout.json").write_text(json.dumps(self.heldout, indent=2))
             if upload is not None:
-                upload(folder, state.global_step)
+                self.unsent.append((folder, state.global_step))
+                self.send()
+
+        def on_train_end(self, args, state, control, **_):
+            self.send()
 
     return HubCheckpoints()
 
@@ -329,7 +350,7 @@ def scan_job(cfg: Config, push: bool, skip: list[str] = ()) -> dict:
     print(json.dumps(summary["summary"], indent=2))
     print(f"{summary['seconds_per_question']}s per question for {cfg.num_generations} samples; wrote {scan_path}")
     if push and not cfg.smoke:
-        _push(cfg, [scan_path, summary_path])
+        retry(lambda: _push(cfg, [scan_path, summary_path]))
     return summary
 
 
@@ -430,9 +451,9 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
     if push and not cfg.smoke:
         if cfg.checkpoint_every:
             # the adapter is already in the checkpoint repository, tagged with its last step
-            _push(cfg, [res_path, pred_path], repo=cfg.checkpoint_repo)
+            retry(lambda: _push(cfg, [res_path, pred_path], repo=cfg.checkpoint_repo))
         else:
-            _push(cfg, [res_path, pred_path], model, tok)
+            retry(lambda: _push(cfg, [res_path, pred_path], model, tok))
     return result
 
 

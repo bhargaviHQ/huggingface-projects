@@ -136,6 +136,32 @@ def test_checkpoints_are_scored_and_handed_to_the_uploader(tok, tiny, questions,
     assert modes == [False, False]  # scored in eval mode; training mode is restored after
 
 
+def test_a_failed_push_is_sent_later_and_training_goes_on(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from text2sql import longrun
+
+    monkeypatch.setattr(grpo, "retry", lambda fn, tries: longrun.retry(fn, tries, sleep=lambda s: None))
+    down, sent = {1, 3}, []
+
+    def upload(folder, step):
+        if at["step"] in down:
+            raise ConnectionError("hub is down")
+        sent.append(step)
+
+    at = {}
+    cb = grpo.checkpoint_callback(upload=upload)
+    args = SimpleNamespace(output_dir=str(tmp_path))
+    for step in (1, 2, 3):
+        at["step"] = step
+        (tmp_path / f"checkpoint-{step}").mkdir()
+        cb.on_save(args, SimpleNamespace(global_step=step), None)
+    assert sent == [1, 2] and "checkpoint 3 not pushed" in capsys.readouterr().out
+    at["step"] = 4
+    cb.on_train_end(args, None, None)
+    assert sent == [1, 2, 3] and cb.unsent == []
+
+
 def test_resume_continues_from_the_checkpoint(tok, tiny, questions, tmp_path):
     from dataclasses import replace
 
