@@ -26,6 +26,8 @@ STYLE = {"base": ("#257de0", "o"), "run2": ("#f47230", "s"), "grpo": ("#00b894",
 SIZE_SUFFIXES = ("-2b",)  # labels with one of these are the same stage at another size
 EXTRA = [("#f2a600", "D"), ("#ee7fac", "v"), ("#008a17", "P")]  # slots 4-6, for other labels in order
 TEXT, MUTED, GRID = "#1f1f1f", "#6b6b6b", "#e6e6e6"
+# panel titles, in the order the README tables use; other sets follow, sorted, under their own name
+SET_NAMES = {"spider_val": "Spider validation", "bird_hint": "BIRD dev, with hints"}
 
 
 def curves(models: dict[str, list[dict]], set_name: str) -> dict[str, dict[str, list[float]]]:
@@ -85,7 +87,8 @@ def plot(models: dict[str, list[dict]], out: Path, sets: list[str] | None = None
     import matplotlib.pyplot as plt
 
     models = ordered(models)
-    sets = sets or sorted({r["set"] for rs in models.values() for r in rs})
+    found = {r["set"] for rs in models.values() for r in rs}
+    sets = sets or [s for s in SET_NAMES if s in found] + sorted(found - set(SET_NAMES))
     groups = by_size(models)
     styles = style_for(list(models))
     fig, axes = plt.subplots(len(groups), len(sets), figsize=(4.6 * len(sets), 3.8 * len(groups)),
@@ -100,7 +103,7 @@ def plot(models: dict[str, list[dict]], out: Path, sets: list[str] | None = None
                         markersize=6, markeredgecolor="white", markeredgewidth=1.5, label=m, zorder=3)
             _end_labels(ax, cs)
             n = next(iter(cs.values()))["questions"] if cs else 0
-            title = f"{s} ({n:,} questions)" + (f", {size.lstrip('-').upper()}" if len(groups) > 1 and size else
+            title = f"{SET_NAMES.get(s, s)} ({n:,} questions)" + (f", {size.lstrip('-').upper()}" if len(groups) > 1 and size else
                                                 ", 0.8B" if len(groups) > 1 else "")
             ax.set_title(title, color=TEXT, fontsize=11, loc="left")
             ax.set_xscale("log", base=2)
