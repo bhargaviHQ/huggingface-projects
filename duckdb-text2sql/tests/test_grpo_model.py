@@ -211,6 +211,15 @@ def test_latest_checkpoint_reads_step_tags(monkeypatch):
     assert grpo.latest_checkpoint("any/repo") is None
 
 
+def test_every_step_and_checkpoint_counts_as_progress(tok, tiny, questions, tmp_path):
+    from dataclasses import replace
+
+    pats = []
+    grpo.grpo_train(replace(CFG, checkpoint_every=2), _lora(tiny), tok, questions, tmp_path / "out",
+                    reward_funcs=[_shorter_is_better], callbacks=[grpo.progress_callback(lambda: pats.append(1))])
+    assert len(pats) == 3  # two steps and one checkpoint
+
+
 def test_monitor_signals_reach_the_training_log(tok, tiny, questions, tmp_path):
     history, _ = grpo.grpo_train(CFG, _lora(tiny), tok, questions, tmp_path / "out")  # the execution reward
     steps = [h for h in history if "loss" in h]

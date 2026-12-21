@@ -39,7 +39,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from . import sft
-from .longrun import retry
+from .longrun import Watchdog, retry
 from .reward import execution_reward, score
 
 HUB_REPO = "bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo"
@@ -68,6 +68,7 @@ class Config:
     checkpoint_every: int = 0       # push a checkpoint every N steps (0 = none, only the final adapter)
     checkpoint_repo: str = CHECKPOINT_REPO
     heldout_questions: int = 300    # Spider validation questions scored greedily at each checkpoint
+    stall_minutes: float = 30.0     # end a training run that makes no progress for this long (0 = never)
     fp16: bool = True
     smoke: bool = False
     eval_batch_size: int = 8
@@ -276,6 +277,20 @@ def checkpoint_callback(evaluate=None, upload=None, heldout: list[dict] | None =
     return HubCheckpoints()
 
 
+def progress_callback(pat):
+    """A TrainerCallback that calls pat() whenever training moves: a step done, a checkpoint scored and pushed."""
+    from transformers import TrainerCallback
+
+    class Progress(TrainerCallback):
+        def on_step_end(self, args, state, control, **_):
+            pat()
+
+        def on_save(self, args, state, control, **_):
+            pat()
+
+    return Progress()
+
+
 def grpo_train(cfg: Config, model, tok, questions: list[dict], out_dir: Path,
                reward_funcs=None, callbacks=(), resume_from: Path | None = None) -> tuple[list[dict], dict]:
     """Continue training `model` (a trainable PeftModel) with GRPO. Prompts are passed as text already
@@ -388,6 +403,8 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
 
     ecfg = sft.Config(smoke=cfg.smoke, eval_batch_size=cfg.eval_batch_size, max_new_tokens=cfg.max_new_tokens)
     sets = sft.eval_sets(ecfg, spider, synth_dir)
+    watchdog = Watchdog(cfg.stall_minutes)
+    watchdog.pat()
     model, tok = load_with_adapter(cfg, trainable=True)
     model.print_trainable_parameters()
     label = cfg.start_adapter
@@ -403,6 +420,8 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
         print(f"resuming from {cfg.checkpoint_repo}@{step_tag(step)}")
     # a resumed run was already scored before training, in its first session
     before = None if resume_from else sft.evaluate_model(model, tok, sets, ecfg, label)
+
+    watchdog.pat()
 
     callbacks = []
     if cfg.checkpoint_every:
@@ -424,14 +443,18 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
 
         callbacks.append(checkpoint_callback(evaluate, upload if push and not cfg.smoke else None, heldout))
 
+    callbacks.append(progress_callback(watchdog.pat))
+
     t0 = time.time()
     history, check = grpo_train(cfg, model, tok, questions, out_dir, callbacks=callbacks, resume_from=resume_from)
     train_seconds = round(time.time() - t0)
+    watchdog.pat()
     after = sft.evaluate_model(model, tok, sets, ecfg, "grpo")
+    watchdog.pat()
 
     model.save_pretrained(out_dir / "adapter")
     tok.save_pretrained(out_dir / "adapter")
-    heldout = callbacks[0].heldout if callbacks else []
+    heldout = callbacks[0].heldout if cfg.checkpoint_every else []
     result = {"run_id": run_id, "config": asdict(cfg), "scan": scan_specs, "train_questions": len(questions),
               "resumed_from": step_tag(step) if resume_from else None, "heldout": heldout,
               "train_seconds": train_seconds, "update_check": check, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available()
@@ -454,6 +477,7 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
             retry(lambda: _push(cfg, [res_path, pred_path], repo=cfg.checkpoint_repo))
         else:
             retry(lambda: _push(cfg, [res_path, pred_path], model, tok))
+    watchdog.stop()
     return result
 
 
@@ -478,6 +502,8 @@ def main() -> None:
     ap.add_argument("--heldout", type=int, default=Config.heldout_questions,
                     help="train: Spider validation questions scored at each checkpoint")
     ap.add_argument("--resume", action="store_true", help="train: continue from the latest pushed checkpoint")
+    ap.add_argument("--stall-minutes", type=float, default=Config.stall_minutes,
+                    help="train: end the run after this long without progress, to save GPU hours (0 = never)")
     ap.add_argument("--lr", type=float, default=Config.lr)
     ap.add_argument("--no-fp16", action="store_true")
     ap.add_argument("--model-id", default=Config.model_id)
@@ -491,7 +517,8 @@ def main() -> None:
     cfg = Config(scan_questions=args.questions, max_steps=args.max_steps, lr=args.lr, fp16=not args.no_fp16,
                  smoke=args.smoke, seed=args.seed, checkpoint_every=args.checkpoint_every,
                  heldout_questions=args.heldout, model_id=args.model_id, start_adapter=args.start_adapter,
-                 hub_repo=args.hub_repo, checkpoint_repo=args.checkpoint_repo, micro_batch=args.micro_batch)
+                 hub_repo=args.hub_repo, checkpoint_repo=args.checkpoint_repo, micro_batch=args.micro_batch,
+                 stall_minutes=args.stall_minutes)
     if args.job == "scan":
         scan_job(cfg, args.push, args.skip)
     else:
