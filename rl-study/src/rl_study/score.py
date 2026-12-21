@@ -24,11 +24,8 @@ from pathlib import Path
 
 import sqlglot
 from text2sql.compare import UnsafeQuery, results_match, run_query
+from text2sql.longrun import START_S, Guard, Hung
 from text2sql.reward import gold_rows
-
-from .guard import Guard, Hung
-
-START_S = 60.0  # allowance on top of the query timeouts: starting a worker, imports, a slow disk
 
 NO_SQL, EXEC_ERROR, WRONG, CORRECT = "no_sql", "exec_error", "wrong_result", "correct"
 

@@ -97,3 +97,16 @@ def test_cli_refuses_resume_without_checkpoints(monkeypatch):
     monkeypatch.setattr("sys.argv", ["grpo", "train", "--scan", "a.jsonl", "--resume"])
     with pytest.raises(SystemExit):
         grpo.main()
+
+
+@pytest.mark.parametrize("latest, resume, message", [(300, False, "add --resume"), (None, True, "no step-<N> tag")])
+def test_a_run_neither_mixes_with_old_checkpoints_nor_resumes_from_none(monkeypatch, latest, resume, message):
+    import sys
+    from types import SimpleNamespace
+
+    from text2sql import grpo
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    monkeypatch.setattr(grpo, "latest_checkpoint", lambda repo: latest)
+    with pytest.raises(SystemExit, match=message):
+        grpo.train_job(grpo.Config(checkpoint_every=100), [], push=True, resume=resume)

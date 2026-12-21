@@ -60,15 +60,17 @@ def _norm(sql: str) -> str:
     return " ".join(sql.lower().split()).rstrip(";")
 
 
-def step_signals(prompts: list[str], sqls: list[str], statuses: list[str], gold_sqls: list[str]) -> dict[str, float]:
-    """Shares of one batch of sampled answers; answers to the same prompt form a group."""
+def step_signals(prompts: list[str], sqls: list[str], statuses: list[str], gold_sqls: list[str],
+                 fallback=is_fallback) -> dict[str, float]:
+    """Shares of one batch of sampled answers; answers to the same prompt form a group. Training passes
+    its own `fallback`, is_fallback with a time limit."""
     n = len(statuses)
     groups: dict[str, list[str]] = defaultdict(list)
     for p, s in zip(prompts, sqls):
         groups[p].append(_norm(s))
     out = {f"monitor/{s}": sum(st == s for st in statuses) / n for s in ("correct", "wrong_result", "exec_error")}
     out["monitor/distinct_sql"] = sum(len(set(v)) / len(v) for v in groups.values()) / len(groups)
-    out["monitor/fallback"] = sum(is_fallback(p, g, st) for p, g, st in zip(sqls, gold_sqls, statuses)) / n
+    out["monitor/fallback"] = sum(fallback(p, g, st) for p, g, st in zip(sqls, gold_sqls, statuses)) / n
     return out
 
 

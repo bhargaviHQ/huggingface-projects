@@ -64,3 +64,25 @@ def test_execution_reward_logs_monitor_signals_from_one_scoring_pass(db):
     assert rewards == [CORRECT, CORRECT, RUNS, FAILS]
     assert logged == {"monitor/correct": 0.5, "monitor/wrong_result": 0.25, "monitor/exec_error": 0.25,
                       "monitor/distinct_sql": (1 / 2 + 2 / 2) / 2, "monitor/fallback": 0.25}
+
+
+@pytest.mark.parametrize("stuck, rewards, fallback", [("score", [1.0, 0.0], 0.0), ("is_fallback", [1.0, 0.1], 0.0),
+                                                      (None, [1.0, 0.1], 0.5)])
+def test_a_hung_answer_does_not_stop_training(db, monkeypatch, capsys, stuck, rewards, fallback):
+    from text2sql import reward
+    from text2sql.longrun import Hung
+
+    gold, wrong = GOLD, "SELECT name FROM city"
+
+    class Stuck:
+        def call(self, fn, *args, limit_s):
+            if fn.__name__ == stuck and wrong in args:
+                raise Hung("still running")
+            return fn(*args)
+
+    monkeypatch.setattr(reward, "_guard", Stuck())
+    logged = {}
+    got = execution_reward([gold, wrong], db_path=[db] * 2, gold_sql=[gold] * 2, ordered=[False] * 2,
+                           prompts=["p"] * 2, log_metric=logged.__setitem__)
+    assert got == rewards and logged["monitor/fallback"] == fallback
+    assert ("killed while scoring" in capsys.readouterr().out) == (stuck is not None)

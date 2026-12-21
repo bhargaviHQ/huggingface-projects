@@ -1,4 +1,7 @@
-"""Run a function in a worker process that is killed when it takes too long.
+"""Protection for GPU jobs that run for hours unattended (GRPO here, sampling in ../rl-study).
+
+Guard runs a function in a worker process that is killed when it takes too long; Watchdog ends a run
+that has stopped moving; retry repeats an upload that failed.
 
 run_query's timeout asks DuckDB to stop, and parsing with sqlglot has no timeout at all. A query that
 gets past both stops the whole run: two Kaggle sessions sampling the base model hung while scoring the
@@ -7,7 +10,12 @@ same 32 BIRD questions, one of them for 11 hours. Killing a process works whatev
 
 from __future__ import annotations
 
+import faulthandler
 import multiprocessing as mp
+import sys
+import time
+
+START_S = 60.0  # allowance on top of a call's own timeouts: starting a worker, imports, a slow disk
 
 
 class Hung(Exception):
@@ -65,3 +73,30 @@ class Guard:
             self._proc.join()
             self._conn.close()
             self._proc = self._conn = None
+
+
+class Watchdog:
+    """Ends the process if pat() is not called for `minutes` (0 = never). It runs on a timer outside
+    Python, so it also works when Python itself is stuck."""
+
+    def __init__(self, minutes: float):
+        self.seconds = minutes * 60
+
+    def pat(self) -> None:
+        if self.seconds > 0:
+            faulthandler.dump_traceback_later(self.seconds, exit=True, file=sys.__stderr__)
+
+    def stop(self) -> None:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def retry(fn, tries: int = 5, wait_s: float = 30.0, sleep=time.sleep):
+    """For uploads after hours of GPU time: a short network problem should not lose them."""
+    for i in range(1, tries + 1):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            if i == tries:
+                raise
+            print(f"try {i} of {tries} failed: {type(e).__name__}: {e}", flush=True)
+            sleep(wait_s * i)
