@@ -388,6 +388,15 @@ def heldout_accuracy(records: list[dict], ids: set[str]) -> dict:
 def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = False) -> dict:
     import torch
 
+    if cfg.smoke:
+        cfg.checkpoint_repo += "-smoke"  # test pushes stay out of the real run's checkpoints
+    step = latest_checkpoint(cfg.checkpoint_repo) if cfg.checkpoint_every and (push or resume) else None
+    if resume and step is None:
+        raise SystemExit(f"--resume: no step-<N> tag in {cfg.checkpoint_repo}")
+    if step is not None and not resume and not cfg.smoke:
+        raise SystemExit(f"{cfg.checkpoint_repo} already has checkpoints up to {step_tag(step)}: add --resume to "
+                         "continue them, or give another --checkpoint-repo for a new run")
+
     random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
     spider, synth_dir = _spider_and_synth()
@@ -397,7 +406,7 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
     if cfg.smoke:
         # enough steps for the fp16 gradient scaler to settle, so the smoke test shows whether training
         # actually updates the adapter (see update_check)
-        questions, cfg.max_steps = questions[:24], 6
+        questions, cfg.max_steps = questions[:24], 6 + (step if resume else 0)
         cfg.checkpoint_every = 3 if cfg.checkpoint_every else 0
     print(f"GRPO questions: {len(questions)} of {len(scan)} scanned (mixed results)")
 
@@ -413,9 +422,6 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
 
     resume_from = None
     if resume:
-        step = latest_checkpoint(cfg.checkpoint_repo)
-        if step is None:
-            raise SystemExit(f"--resume: no step-<N> tag in {cfg.checkpoint_repo}")
         resume_from = download_checkpoint(cfg.checkpoint_repo, step, out_dir)
         print(f"resuming from {cfg.checkpoint_repo}@{step_tag(step)}")
     # a resumed run was already scored before training, in its first session
@@ -441,7 +447,7 @@ def train_job(cfg: Config, scan_specs: list[str], push: bool, resume: bool = Fal
         def upload(folder, step):
             upload_checkpoint(cfg.checkpoint_repo, folder, step)
 
-        callbacks.append(checkpoint_callback(evaluate, upload if push and not cfg.smoke else None, heldout))
+        callbacks.append(checkpoint_callback(evaluate, upload if push else None, heldout))
 
     callbacks.append(progress_callback(watchdog.pat))
 
@@ -492,7 +498,8 @@ def main() -> None:
     ap.add_argument("--skip", action="append", default=[],
                     help="scan: leave out the questions of this earlier scan file (repeatable)")
     ap.add_argument("--seed", type=int, default=Config.seed)
-    ap.add_argument("--smoke", action="store_true", help="a few questions and 2 GRPO steps, to check the setup")
+    ap.add_argument("--smoke", action="store_true", help="a few questions and 6 GRPO steps, to check the setup; with --checkpoint-every and "
+                    "--push it also pushes checkpoints, to <checkpoint-repo>-smoke, which --resume then continues")
     ap.add_argument("--push", action="store_true", help="upload results (and the adapter) to the Hub, private")
     ap.add_argument("--questions", type=int, default=Config.scan_questions, help="scan: questions to sample")
     ap.add_argument("--max-steps", type=int, default=0,
