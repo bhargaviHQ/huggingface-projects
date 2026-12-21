@@ -24,16 +24,15 @@ fit in GPU memory is sampled in halves instead of ending the run.
 from __future__ import annotations
 
 import argparse
-import faulthandler
 import gc
 import json
 import os
-import sys
 import time
 from pathlib import Path
 
+from text2sql.longrun import Guard, Watchdog, retry
+
 from .data import SETS, load_set, subset
-from .guard import Guard
 from .report import summarize
 from .score import score_samples
 
@@ -84,33 +83,6 @@ class PartialPusher:
             print(f"progress upload failed, sampling goes on: {type(e).__name__}: {e}", flush=True)
             return False
         return True
-
-
-class Watchdog:
-    """Ends the process if pat() is not called for `minutes` (0 = never). It runs on a timer outside
-    Python, so it also works when Python itself is stuck."""
-
-    def __init__(self, minutes: float):
-        self.seconds = minutes * 60
-
-    def pat(self) -> None:
-        if self.seconds > 0:
-            faulthandler.dump_traceback_later(self.seconds, exit=True, file=sys.__stderr__)
-
-    def stop(self) -> None:
-        faulthandler.cancel_dump_traceback_later()
-
-
-def retry(fn, tries: int = 5, wait_s: float = 30.0, sleep=time.sleep):
-    """For the last upload, after hours of sampling: a short network problem should not lose it."""
-    for i in range(1, tries + 1):
-        try:
-            return fn()
-        except Exception as e:  # noqa: BLE001
-            if i == tries:
-                raise
-            print(f"try {i} of {tries} failed: {type(e).__name__}: {e}", flush=True)
-            sleep(wait_s * i)
 
 
 def upload_partial(path: Path) -> None:

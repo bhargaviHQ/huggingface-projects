@@ -207,35 +207,6 @@ def test_a_failed_progress_upload_does_not_stop_the_run(tmp_path, capsys):
     assert pusher.maybe(tmp_path) and len(calls) == 2
 
 
-def test_retry_gives_up_only_after_the_last_try():
-    from rl_study.sample import retry
-
-    waits, calls = [], []
-
-    def flaky():
-        calls.append(1)
-        if len(calls) < 3:
-            raise ConnectionError("down")
-        return "ok"
-
-    assert retry(flaky, sleep=waits.append) == "ok" and waits == [30.0, 60.0]
-    with pytest.raises(ZeroDivisionError):
-        retry(lambda: 1 / 0, tries=2, sleep=waits.append)
-
-
-@pytest.mark.parametrize("pats, code", [(1, 1), (8, 0)])
-def test_watchdog_ends_a_stuck_process_only(pats, code):
-    """pats=1: no progress for longer than the limit. pats=8: slow in total, but always moving."""
-    import subprocess
-    import sys
-
-    script = ("import time\nfrom rl_study.sample import Watchdog\nw = Watchdog(1.5 / 60)\n"
-              f"for _ in range({pats}):\n    w.pat()\n    time.sleep({5 if pats == 1 else 0.3})\n"
-              "w.stop()\ntime.sleep(2)\n")
-    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
-    assert r.returncode == code and ("Timeout" in r.stderr) == (code == 1)
-
-
 class FakeGpu:
     """Fits `room` answers at once; longer prompts need more room (one unit per character)."""
 
