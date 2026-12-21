@@ -13,6 +13,7 @@ not help.
 
 Model-written SQL runs in a sandbox (compare.run_query with sandbox=True): read-only database, no
 file or network access, one statement only, a timeout, and at most len(gold) + 1 rows fetched.
+In training, scoring and the monitor's parsing also run in a worker process that is killed if it hangs.
 
 `execution_reward` has the signature TRL's GRPOTrainer expects of a reward function: it receives
 the completions plus the dataset columns (db_path, gold_sql, ordered) as keyword lists.
@@ -31,7 +32,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from .compare import results_match, run_query
-from .monitor import step_signals
+from .longrun import START_S, Guard, Hung
+from .monitor import is_fallback, step_signals
 from .prompt import extract_sql
 
 CORRECT, RUNS, FAILS = 1.0, 0.1, 0.0
@@ -60,6 +62,28 @@ def score(db_path: str, gold_sql: str, ordered: bool, sql: str) -> tuple[float, 
     return RUNS, "wrong_result"
 
 
+_guard = Guard()  # its worker starts at the first call and keeps the cache of gold results
+
+
+def _limited(fn, *args, if_hung):
+    """fn(*args) in the worker, or if_hung when it had to be killed; the query is printed."""
+    try:
+        return _guard.call(fn, *args, limit_s=TIMEOUT_S + START_S)
+    except Hung as e:
+        print(f"killed while scoring: {e}; arguments: {args!r}", flush=True)
+        return if_hung
+
+
+def _score(db_path: str, gold_sql: str, ordered: bool, sql: str) -> tuple[float, str]:
+    return _limited(score, db_path, gold_sql, ordered, sql, if_hung=(FAILS, "exec_error"))
+
+
+def _is_fallback(pred_sql: str, gold_sql: str, status: str) -> bool:
+    if status != "wrong_result":  # nothing to parse
+        return False
+    return _limited(is_fallback, pred_sql, gold_sql, status, if_hung=False)
+
+
 def _text(completion) -> str:
     """TRL passes plain strings, or a list of chat messages for conversational datasets."""
     if isinstance(completion, str):
@@ -72,10 +96,11 @@ def execution_reward(completions: list, db_path: list[str], gold_sql: list[str],
     """TRL reward function: one reward per completion. TRL also passes the prompts and a log_metric
     callback; the monitor signals (monitor.py) come from the same scoring pass, so no query runs twice."""
     sqls = [extract_sql(_text(c)) for c in completions]
-    scored = [score(str(d), g, bool(o), s) for s, d, g, o in zip(sqls, db_path, gold_sql, ordered)]
+    scored = [_score(str(d), g, bool(o), s) for s, d, g, o in zip(sqls, db_path, gold_sql, ordered)]
     if log_metric is not None:
         groups = [str(p) for p in prompts] if prompts is not None else [""] * len(sqls)
-        for name, value in step_signals(groups, sqls, [st for _, st in scored], list(gold_sql)).items():
+        for name, value in step_signals(groups, sqls, [st for _, st in scored], list(gold_sql),
+                                        fallback=_is_fallback).items():
             log_metric(name, value)
     return [r for r, _ in scored]
 
