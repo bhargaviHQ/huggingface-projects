@@ -11,10 +11,14 @@ differences:
 Only the dev split is converted (BIRD's test set is hidden). It is written as `validation`.
 
 Run: python -m text2sql.bird      (expects data/raw/bird/dev_20240627, see README)
+
+--text-numbers also rewrites SQLite's implicit conversions between text and numbers
+(spider.fix_text_numbers). It is off by default, so the build stays the published v1.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import time
 from collections import Counter
@@ -72,7 +76,7 @@ def copy_sqlite_to_duckdb(sqlite_path: Path, duck_path: Path, batch_rows: int = 
     src.close()
 
 
-def build(raw: Path = RAW, out: Path = OUT) -> dict:
+def build(raw: Path = RAW, out: Path = OUT, text_numbers: bool = False) -> dict:
     db_out = out / "databases"
     db_out.mkdir(parents=True, exist_ok=True)
     examples = json.loads((raw / "dev.json").read_text())
@@ -87,7 +91,7 @@ def build(raw: Path = RAW, out: Path = OUT) -> dict:
                 copy_sqlite_to_duckdb(sqlite_path, duck_path)
             schemas[db_id] = duckdb_schema(duck_path)
         r = verify_example(f"bird_dev_{ex['question_id']:04d}", db_id, ex["question"], ex["SQL"],
-                           sqlite_path, duck_path, schemas[db_id])
+                           sqlite_path, duck_path, schemas[db_id], text_numbers)
         key = (db_id, " ".join(r.question.lower().split()), ex["evidence"].strip())
         if r.status == "verified" and key in seen:
             r.status = "duplicate"
@@ -131,6 +135,11 @@ def _write(out: Path, results: list[tuple[Result, dict]]) -> None:
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--text-numbers", action="store_true", help="recover queries that rely on SQLite's "
+                    "implicit conversions between text and numbers (not in v1)")
+    args = ap.parse_args()
     t0 = time.time()
-    print(json.dumps(build(), indent=2))
-    print(f"done in {time.time() - t0:.0f}s, output: {OUT}")
+    print(json.dumps(build(out=args.out, text_numbers=args.text_numbers), indent=2))
+    print(f"done in {time.time() - t0:.0f}s, output: {args.out}")
