@@ -2,7 +2,7 @@
 
 The conversion is the one that built Spider-DuckDB and BIRD-DuckDB (text2sql.spider): sqlglot's
 transpile, plus rewrites for SQLite behaviour that DuckDB does not share. Without a schema only the
-syntax is converted and LIKE becomes ILIKE. With a schema (column names and types) the rewrites that
+syntax is converted, LIKE becomes ILIKE and columns next to an aggregate get one of their own. With a schema (column names and types) the rewrites that
 need to know the columns are applied too, and expressions are typed, so that, for example,
 SQLite's text-to-number conversions are written out.
 
@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
-from text2sql.spider import like_to_ilike, transpile_with_fixes
+from text2sql.spider import transpile_with_fixes
 
 # why each rewrite is needed; the names are the ones text2sql.spider records
 REASONS = {
@@ -29,6 +29,10 @@ REASONS = {
     "bare_group_by_column": "SQLite allows selecting a column that is neither grouped nor aggregated and picks a "
                             "value from the group; DuckDB does not, so the column is added to GROUP BY. That can "
                             "change the rows: check with the database.",
+    "bare_column": "SQLite allows selecting a plain column next to an aggregate without GROUP BY. With one max() or "
+                   "min() it takes the column from that row, so the column becomes ARG_MAX_NULL or ARG_MIN_NULL; "
+                   "otherwise it takes any row, so it becomes ANY_VALUE, which may pick another one. An ORDER BY on "
+                   "the single row is dropped.",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG (for example strftime('%Y', ...) "
                       "minus a year); DuckDB raises an error, so the text is cast with TRY_CAST(... AS DOUBLE).",
     "number_to_text": "SQLite compares a text column with a number as text; DuckDB tries to convert the column to "
@@ -113,10 +117,6 @@ def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: s
     method = method or ("typed" if schema else "plain")
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}")
-    out, applied = transpile_with_fixes(sql, method, schema or None, text_numbers=bool(schema))
-    if not schema and "like_to_ilike" not in applied:
-        # fix_sqlite_quirks runs only with a schema; LIKE needs none
-        expr = sqlglot.parse_one(sql, read="sqlite")
-        if like_to_ilike(expr):
-            out, applied = expr.sql("duckdb"), ["like_to_ilike", *applied]
+    out, applied = transpile_with_fixes(sql, method, schema or None, text_numbers=bool(schema),
+                                        later_fixes=True)
     return Conversion(out, method, [Rewrite(n, REASONS[n]) for n in applied])

@@ -127,3 +127,12 @@ def test_first_difference():
     assert first_difference([(1,), (2,)], [(1,)]) == "SQLite returns 2 rows, DuckDB 1"
     assert first_difference([(1, 2)], [(1,)]) == "SQLite returns 2 columns, DuckDB 1"
     assert first_difference([(1,), (2,)], [(1,), (3,)]) == "row 2: SQLite (2,), DuckDB (3,)"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT max(born), name FROM singer",          # the row with the maximum: Di
+    "SELECT min(born), name, count(*) FROM singer",
+    "SELECT count(*), name FROM singer WHERE id = 3 ORDER BY born LIMIT 1",
+])
+def test_bare_columns_take_sqlites_row(db, sql):
+    assert verify(sql, *db).verdict == "same"

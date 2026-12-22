@@ -209,6 +209,54 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
     return expr, applied
 
 
+def _own_nodes(node: exp.Expression, kinds):
+    """Nodes of the given kinds in this SELECT's scope, without looking inside subqueries."""
+    for child in node.iter_expressions():
+        if isinstance(child, (exp.Select, exp.Subquery)):
+            continue
+        if isinstance(child, kinds):
+            yield child
+        yield from _own_nodes(child, kinds)
+
+
+def fix_bare_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """bare_column: SQLite allows SELECT max(capacity), average FROM stadium, without GROUP BY, and
+    takes average from the row that has the maximum. With any other aggregate, or several of min and
+    max, it takes some row. DuckDB wants an aggregate: ARG_MAX_NULL / ARG_MIN_NULL (the plain ones
+    skip rows where the column is NULL) or ANY_VALUE. The result is one row, so ORDER BY goes."""
+    applied: list[str] = []
+    for select in list(expr.find_all(exp.Select)):
+        if select.args.get("group") or any(_own_nodes(select, exp.Window)):
+            continue
+        in_list = [a for item in select.expressions for a in _own_nodes(exp.Tuple(expressions=[item.copy()]), exp.AggFunc)]
+        if not in_list:
+            continue
+        extremes = [a for a in in_list if isinstance(a, (exp.Max, exp.Min))]
+
+        def aggregate(col: exp.Column) -> exp.Expression:
+            if len(extremes) == 1 and not isinstance(extremes[0].this, exp.Distinct):
+                name = "ARG_MAX_NULL" if isinstance(extremes[0], exp.Max) else "ARG_MIN_NULL"
+                return exp.Anonymous(this=name, expressions=[col.copy(), extremes[0].this.copy()])
+            return exp.AnyValue(this=col.copy())
+
+        changed = False
+        for item in list(select.expressions):
+            if isinstance(item, exp.Column) and not isinstance(item.this, exp.Star):
+                item.replace(exp.alias_(aggregate(item), item.this.copy()))  # keeps the column's name
+                changed = True
+            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Select, exp.Subquery)):
+                for col in list(_columns_outside_aggregates(item)):
+                    col.replace(aggregate(col))
+                    changed = True
+        order = select.args.get("order")
+        if order and any(_columns_outside_aggregates(order)):
+            select.set("order", None)
+            changed = True
+        if changed:
+            applied = ["bare_column"]
+    return expr, applied
+
+
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
@@ -292,13 +340,20 @@ def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> st
 
 
 def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = None,
-                         text_numbers: bool = False) -> tuple[str, list[str]]:
+                         text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
-    fix_text_numbers to the typed and qualified methods."""
+    fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
+    the datasets were published (fix_bare_columns, and ILIKE without a schema); off by default, so that a rebuild
+    gives the same dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
     if schema:
         expr, applied = fix_sqlite_quirks(expr, schema)
+    elif later_fixes and like_to_ilike(expr):  # needs no schema
+        applied.append("like_to_ilike")
+    if later_fixes:
+        expr, more = fix_bare_columns(expr)
+        applied += more
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):

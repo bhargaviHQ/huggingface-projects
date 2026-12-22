@@ -66,7 +66,7 @@ def test_qualified_types_columns_without_a_table():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
-                            "number_to_text"}
+                            "number_to_text", "bare_column"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -96,3 +96,27 @@ def test_schema_accepts_only_create_table(ddl):
 @pytest.mark.parametrize("schema", [None, {"t": {"a": "VARCHAR"}}])
 def test_not_like_stays_negated(schema):
     assert convert("SELECT a FROM t WHERE a NOT LIKE '%x%'", schema).sql == "SELECT a FROM t WHERE a NOT ILIKE '%x%'"
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT max(capacity), average FROM stadium",  # Spider dev 16
+     "SELECT MAX(capacity), ARG_MAX_NULL(average, capacity) AS average FROM stadium"),
+    ("SELECT min(a), count(*), b || '!' FROM t", "SELECT MIN(a), COUNT(*), ARG_MIN_NULL(b, a) || '!' FROM t"),
+    ("SELECT count(*), b FROM t", "SELECT COUNT(*), ANY_VALUE(b) AS b FROM t"),
+    ("SELECT min(a), max(a), b FROM t", "SELECT MIN(a), MAX(a), ANY_VALUE(b) AS b FROM t"),
+    ("SELECT count(*) FROM t ORDER BY b LIMIT 1", "SELECT COUNT(*) FROM t LIMIT 1"),
+])
+def test_bare_column_without_group_by(sql, expected):
+    c = convert(sql)
+    assert c.sql == expected and names(c) == ["bare_column"]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT b, COUNT(*) FROM t GROUP BY b",
+    "SELECT b, COUNT(*) OVER () FROM t",
+    "SELECT b FROM t WHERE a = (SELECT MAX(a) FROM t)",
+    "SELECT (SELECT MAX(a) FROM t), b FROM t",
+    "SELECT MAX(a) AS m FROM t ORDER BY MAX(a)",
+])
+def test_columns_that_are_not_bare(sql):
+    assert names(convert(sql)) == []
