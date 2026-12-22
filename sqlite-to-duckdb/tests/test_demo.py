@@ -60,6 +60,7 @@ def test_a_query_failing_in_sqlite_still_shows_a_conversion(db):
 
 def test_json_for_the_page(db):
     d = json.loads(demo.to_json(demo.answer(demo.EXAMPLES[0][1], db=db)))
+    assert d["sqlite_columns"] == d["duckdb_columns"] == ["name"]
     assert d["verdict"] == "same" and d["rewrites"][0][0] == "like_to_ilike"
     assert sorted(d["sqlite_rows"]) == sorted(d["duckdb_rows"]) == [["Ada"], ["Bo"]]
 

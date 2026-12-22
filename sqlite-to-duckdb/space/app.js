@@ -75,8 +75,16 @@ async function restart() {
   await openDatabase();
 }
 
-function table(el, rows) {
-  el.replaceChildren(...rows.map((row) => {
+function table(el, columns, rows) {
+  const head = document.createElement('tr');
+  head.append(...columns.map((name, i) => {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = name;
+    if (typeof rows[0]?.[i] === 'number') th.className = 'num';
+    return th;
+  }));
+  el.replaceChildren(head, ...rows.map((row) => {
     const tr = document.createElement('tr');
     tr.append(...row.map((v) => {
       const td = document.createElement('td');
@@ -104,8 +112,8 @@ function show(a) {
     return li;
   }));
   $('rows').hidden = !a.sqlite_rows.length && !a.duckdb_rows.length;
-  table($('sqlite-rows'), a.sqlite_rows);
-  table($('duckdb-rows'), a.duckdb_rows);
+  table($('sqlite-rows'), a.sqlite_columns, a.sqlite_rows);
+  table($('duckdb-rows'), a.duckdb_columns, a.duckdb_rows);
 }
 
 async function convert() {

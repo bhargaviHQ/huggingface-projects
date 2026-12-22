@@ -40,7 +40,7 @@ No model and no server: the Space is a static page that runs the Python code in 
 - [x] CI workflow for this project's tests
 - [x] README: what it does, how to run it locally, the limits table
 - [ ] Upload to the Hub as a Space (`bhargavis/sqlite-to-duckdb`)
-- [ ] Show column names in the result tables (verify keeps only the rows)
+- [x] Column names in the result tables, each engine's own
 
 ## Not planned
 

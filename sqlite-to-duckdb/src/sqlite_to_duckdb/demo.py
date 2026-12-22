@@ -65,6 +65,8 @@ class Answer:
     verdict: str = ""             # a verify verdict, or "" when there was no database
     verdict_text: str = ""
     detail: str = ""
+    sqlite_columns: list[str] = field(default_factory=list)
+    duckdb_columns: list[str] = field(default_factory=list)
     sqlite_rows: list = field(default_factory=list)
     duckdb_rows: list = field(default_factory=list)
     error: str = ""
@@ -77,6 +79,7 @@ def answer(sql: str, schema_text: str = "", db: Database | None = None) -> Answe
         if db is not None:
             c = verify(sql, db.sqlite, db.duckdb)
             a = Answer(verdict=c.verdict, verdict_text=c.explanation, detail=c.detail,
+                       sqlite_columns=c.sqlite_columns, duckdb_columns=c.duckdb_columns,
                        sqlite_rows=c.sqlite_rows[:PREVIEW_ROWS], duckdb_rows=c.duckdb_rows[:PREVIEW_ROWS])
             conv = c.conversion or convert(sql)  # SQLite failed: still show the plain conversion
         else:
