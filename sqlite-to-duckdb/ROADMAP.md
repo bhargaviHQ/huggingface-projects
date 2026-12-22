@@ -33,14 +33,14 @@ No model and no server: the Space is a static page that runs the Python code in 
 - [x] Fix the most common causes in text2sql's conversion: bare columns without GROUP BY, text compared with a number, SQLite's reading of text as a number, and NOT LIKE losing its NOT (183 wrong queries down to 99)
 - [ ] Next causes: bare columns with a GROUP BY (37 queries), and blank text that the database copy turns into NULL (32)
 
-## Step 4: the Space (code done; not yet uploaded)
+## Step 4: the Space (done)
 
 - [x] Static page in `space/`: query box, optional schema or file, examples from step 1, result panels; `web_build` packs the Python code for it
 - [x] Space card (title, short description, license, links to the two datasets)
 - [x] CI runs the page's examples in Pyodide under Node (`space/check.mjs`)
 - [x] CI workflow for this project's tests
 - [x] README: what it does, how to run it locally, the limits table
-- [ ] Upload to the Hub as a Space (`bhargavis/sqlite-to-duckdb`)
+- [x] On the Hub: [bhargavis/sqlite-to-duckdb](https://huggingface.co/spaces/bhargavis/sqlite-to-duckdb)
 - [x] Column names in the result tables, each engine's own
 
 ## Not planned
@@ -48,7 +48,3 @@ No model and no server: the Space is a static page that runs the Python code in 
 - Converting DDL (`CREATE TABLE`, indexes, triggers) or `INSERT`/`UPDATE`: queries only.
 - Other source dialects.
 - Storing databases or queries: they never leave the visitor's browser.
-
-## Open questions
-
-- Name on the Hub: `sqlite-to-duckdb` (proposed).

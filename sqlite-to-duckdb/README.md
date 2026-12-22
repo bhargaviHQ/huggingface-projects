@@ -1,5 +1,7 @@
 # sqlite-to-duckdb
 
+**Try it:** [the app runs in your browser](https://huggingface.co/spaces/bhargavis/sqlite-to-duckdb).
+
 Converts a SQLite query to DuckDB, explains each change it makes, and, given the database, checks that both return the same rows. It reuses the conversion that built the [Spider-DuckDB](https://huggingface.co/datasets/bhargavis/spider-duckdb) and BIRD-DuckDB datasets in [`../duckdb-text2sql`](../duckdb-text2sql). The app in [`space/`](space/) is a static page that runs this Python code in the visitor's browser with [Pyodide](https://pyodide.org), so queries and databases are never uploaded; its logic is `src/sqlite_to_duckdb/demo.py`, with tests. See [ROADMAP.md](ROADMAP.md) for what is left.
 
 ```bash
@@ -9,6 +11,13 @@ python3 -m http.server -d space 8000                          # the app on http:
 ```
 
 `space/check.mjs` runs the page's examples in Pyodide under Node, as CI does. Python has no threads in a browser, so DuckDB's query timeout does not work there; the page stops the worker after 60 seconds instead.
+
+To update the hosted app, build the page's Python code, then upload the folder:
+
+```bash
+uv run python -m sqlite_to_duckdb.web_build
+hf upload bhargavis/sqlite-to-duckdb space . --type space --exclude "__pycache__/*"
+```
 
 ## How often it works
 
