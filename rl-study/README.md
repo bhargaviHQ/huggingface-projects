@@ -4,7 +4,7 @@ Does reinforcement learning teach a small text-to-SQL model to write queries it 
 
 The [duckdb-text2sql](../duckdb-text2sql/) GRPO adapter raised greedy accuracy on Spider-DuckDB validation from 66.0% to 68.4%. Greedy accuracy cannot tell the two explanations apart. pass@k can: if GRPO only sharpens, the GRPO model wins at pass@1 and the model it started from catches up or wins at large k, because sampling enough answers from the starting model already finds what GRPO made likely. This is the test Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") ran on math and code; here it runs on text-to-SQL with execution-verified answers.
 
-Status: the code for Days 1 to 6 is written. The pass@k runs for base, run2 and grpo are complete. At 0.8B, GRPO only sharpens: it gains at pass@1 and the gain is gone by pass@16 (see [The answer at 0.8B](#the-answer-at-08b)). The checkpoint, 2B and robustness runs are still to do. The greedy results below are final.
+Status: the code for Days 1 to 6 is written. The pass@k runs for base, run2 and grpo are complete. At 0.8B, GRPO only sharpens: it gains at pass@1 and the gain is gone by pass@16 (see [The answer at 0.8B](#the-answer-at-08b)). The 400-step GRPO run with checkpoints is done (held-out accuracy peaked at step 100; see ../duckdb-text2sql); sampling its checkpoints and the 2B runs are still to do. The greedy results below are final.
 
 ## Models and sets
 
@@ -151,7 +151,7 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 |---|---|---|
 | 1 | BIRD dev converted to DuckDB as a second, harder set | Done |
 | 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Done for base, run2 and grpo; the effect of GRPO is sharpening only |
-| 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Code done; run planned |
+| 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Done: 400 steps, checkpoints step-100 to step-400 (results in ../duckdb-text2sql) |
 | 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Code done |
 | 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
 | 7 | Write-up and release | Planned |

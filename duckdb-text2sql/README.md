@@ -260,6 +260,35 @@ The reward pays 0.1 for any SQL that runs, so a model can raise its reward by tr
 
 The thresholds only say where to look at the samples. On the v1.1 run, which has no monitor signals or held-out points, the report shows the reward rising from 0.667 to 0.776 and entropy falling from 0.120 to 0.084 with answer length flat (36 to 35 tokens), and names no pattern.
 
+#### The 400-step run
+
+Run on 2026-12-21/22 on a Kaggle T4 in one session: 400 steps over 1,086 training questions with mixed results (553 from the first scan, 533 from a second scan of 1,000 other questions), 4 questions and 32 samples per step, learning rate 1e-5, 3 hours 22 minutes of training. 392 steps had finite fp16 gradients and all 300 LoRA tensors changed. Checkpoints `step-100` to `step-400` are in `bhargavis/duckdb-text2sql-qwen3.5-0.8b-grpo-steps`, with `results/grpo_20261222-021054*`.
+
+Run 2 and the step-400 adapter, scored in the same session (`python -m text2sql.report table` and `diff` on the predictions file):
+
+| Evaluation set | Questions | Run 2 | Step 400 | Gained | Lost | McNemar p |
+|---|---|---|---|---|---|---|
+| Hand-written, 4 DuckDB databases | 50 | 60.0% | 60.0% | 2 | 2 | 1.0 |
+| DuckDB-specific validation v2 | 220 | 85.5% | 87.7% | 11 | 6 | 0.33 |
+| Spider-DuckDB validation v2, unseen databases | 895 | 66.1% | 67.4% | 41 | 30 | 0.24 |
+
+`python -m text2sql.monitor results/grpo_20261222-021054.json`:
+
+| Steps | Reward | Length | Entropy | Correct | Wrong result | Error | Distinct SQL | Fallback |
+|---|---|---|---|---|---|---|---|---|
+| 1-80 | 0.718 | 35 | 0.104 | 70.3% | 15.2% | 14.5% | 45.5% | 0.2% |
+| 81-160 | 0.775 | 34 | 0.075 | 76.1% | 13.4% | 10.4% | 37.1% | 0.1% |
+| 161-240 | 0.802 | 34 | 0.061 | 78.8% | 14.0% | 7.2% | 33.2% | 0.3% |
+| 241-320 | 0.862 | 35 | 0.047 | 85.2% | 9.6% | 5.2% | 27.9% | 0.1% |
+| 321-400 | 0.872 | 34 | 0.044 | 86.4% | 8.4% | 5.2% | 27.1% | 0.0% |
+
+Held-out Spider validation (300 questions, greedy) at steps 0, 100, 200, 300 and 400: 67.0%, 70.0%, 69.0%, 67.3%, 66.3%. The monitor flags `reward_without_heldout`: train reward rose by 0.154 while held-out accuracy moved -0.7 points.
+
+- The training questions were learned, new ones were not. Reward on the training questions rose from 0.72 to 0.87, and the share of distinct answers per question fell from 45% to 27%, while held-out accuracy peaked at step 100 and was back below run 2 by step 400.
+- No sign of reward gaming: answer length stayed at 34 to 35 tokens and fallback answers (that run but drop the gold query's structure) stayed under 0.3%. The model became more certain, not cheaper.
+- On the full Spider validation set the step-400 adapter is 1.3 points above run 2, which is within noise (p = 0.24) and below the 138-step v1.1 adapter's 68.4%. More steps did not help.
+- This is what [`../rl-study`](../rl-study) found with pass@k for v1.1: GRPO sharpens what the model already writes. Sampling the four checkpoints there will show whether pass@16 also falls as training goes on.
+
 ## Quickstart
 
 ```bash
