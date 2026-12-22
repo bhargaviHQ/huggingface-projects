@@ -41,3 +41,11 @@ jobs:
           cache-dependency-glob: sqlite-to-duckdb/uv.lock
       - name: Run tests
         run: uv run --locked pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run the page's examples in Pyodide
+        run: |
+          uv run --locked python -m sqlite_to_duckdb.web_build
+          npm install --no-save --no-package-lock pyodide@314.0.8
+          node space/check.mjs

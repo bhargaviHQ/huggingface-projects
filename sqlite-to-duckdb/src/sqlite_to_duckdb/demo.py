@@ -1,15 +1,16 @@
-"""The Space's logic, kept out of space/app.py so it can be tested without Gradio.
+"""The Space's logic, kept out of the page so it can be tested without a browser.
 
-answer(sql, schema_text, db_file) converts one query and, when a SQLite file is given, verifies it on
-that file. The uploaded file is copied to DuckDB in a temporary folder that is deleted before answer
-returns; nothing is kept.
+space/worker.js runs this in the visitor's browser with Pyodide: open_database once per SQLite file,
+then answer for each query, which converts it and, when there is a database, verifies it on that file.
+to_json is what the page gets.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
-import tempfile
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .convert import NotAQuery, convert, schema_from_ddl
@@ -44,6 +45,18 @@ def example_db(path: Path) -> Path:
     return path
 
 
+@dataclass(frozen=True)
+class Database:
+    sqlite: Path
+    duckdb: Path
+
+
+def open_database(sqlite_path: Path, work: Path) -> Database:
+    """Copy a SQLite file to DuckDB in the folder work, for any number of answer calls.
+    Raises BadDatabase if it is not a SQLite file or is too large."""
+    return Database(sqlite_path, prepare(sqlite_path, work))
+
+
 @dataclass
 class Answer:
     duckdb_sql: str = ""
@@ -57,13 +70,12 @@ class Answer:
     error: str = ""
 
 
-def answer(sql: str, schema_text: str = "", db_file: Path | None = None) -> Answer:
+def answer(sql: str, schema_text: str = "", db: Database | None = None) -> Answer:
     if not sql.strip():
         return Answer(error="Paste a SQLite query first.")
     try:
-        if db_file is not None:
-            with tempfile.TemporaryDirectory() as work:
-                c = verify(sql, Path(db_file), prepare(Path(db_file), Path(work)))
+        if db is not None:
+            c = verify(sql, db.sqlite, db.duckdb)
             a = Answer(verdict=c.verdict, verdict_text=c.explanation, detail=c.detail,
                        sqlite_rows=c.sqlite_rows[:PREVIEW_ROWS], duckdb_rows=c.duckdb_rows[:PREVIEW_ROWS])
             conv = c.conversion or convert(sql)  # SQLite failed: still show the plain conversion
@@ -77,19 +89,19 @@ def answer(sql: str, schema_text: str = "", db_file: Path | None = None) -> Answ
     return a
 
 
-def markdown(a: Answer) -> str:
-    """The explanation shown under the converted query."""
-    if a.error:
-        return f"**Error:** {a.error}"
-    lines = []
-    if a.verdict:
-        lines.append(f"**{a.verdict_text}**" + (f" {a.detail}" if a.detail else ""))
-    if a.rewrites:
-        lines.append("Changes beyond syntax:")
-        lines += [f"- `{name}`: {reason}" for name, reason in a.rewrites]
-    else:
-        lines.append("No changes beyond syntax.")
-    if not a.verdict:
-        lines.append("Upload the SQLite database to check that both queries return the same rows.")
-    lines.append(f"Conversion method: {a.method}.")
-    return "\n\n".join(lines)
+def _cell(v):
+    """A value JSON and JavaScript keep as it is, or its text."""
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, int) and abs(v) < 2**53:  # larger integers would be rounded in JavaScript
+        return v
+    if isinstance(v, float) and math.isfinite(v):
+        return v
+    return str(v)
+
+
+def to_json(a: Answer) -> str:
+    d = asdict(a)
+    for side in ("sqlite_rows", "duckdb_rows"):
+        d[side] = [[_cell(v) for v in row] for row in d[side]]
+    return json.dumps(d)

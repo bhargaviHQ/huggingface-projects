@@ -4,7 +4,7 @@ Goal: a Hugging Face Space that converts a SQLite query to DuckDB, explains ever
 
 It reuses the conversion that built Spider-DuckDB and BIRD-DuckDB (`../duckdb-text2sql`, `text2sql.spider`). There, the plain sqlglot transpile plus four rewrites gave the same result as SQLite for 7,090 of 8,034 Spider queries and 1,389 of 1,534 BIRD queries; of the rest, some could not be judged (441 Spider, 50 BIRD: empty results, ties cut by LIMIT, gold queries that fail in SQLite, duplicates) and the others returned different rows or failed in DuckDB: 503 Spider and 95 BIRD queries, the cases this tool has to explain or flag. Those numbers come from the dataset builds' `report.json` and are the starting claim, to be measured again on the converter itself (step 3).
 
-No model and no GPU: the Space runs on the free CPU tier.
+No model and no server: the Space is a static page that runs the Python code in the visitor's browser with Pyodide. (It was first written with Gradio, but Gradio Spaces now need a paid Hugging Face plan.)
 
 ## What a user gets
 
@@ -21,7 +21,7 @@ No model and no GPU: the Space runs on the free CPU tier.
 
 ## Step 2: verification against a database (done)
 
-- [x] Uploaded SQLite file: opened read-only, copied to DuckDB (`copy_sqlite_to_duckdb`) in a folder the caller gives; the app (step 4) deletes it after each request
+- [x] Uploaded SQLite file: opened read-only, copied to DuckDB (`copy_sqlite_to_duckdb`) in a folder the caller gives; the app (step 4) keeps it in the page's memory only
 - [x] Both queries run with a timeout, a row cap and DuckDB's sandbox (`text2sql.compare.run_query`); results compared with the same rules as the datasets (`results_match`), including the tie check
 - [x] Try plain, typed and qualified in turn until one returns SQLite's rows, as the dataset build does; report which one matched
 - [x] SQLite side read-only in defensive mode with untrusted schema off; files checked for SQLite's header and the 50 MB cap; views are not copied, so queries on them fail in DuckDB
@@ -34,8 +34,9 @@ No model and no GPU: the Space runs on the free CPU tier.
 
 ## Step 4: the Space (code done; not yet uploaded)
 
-- [x] Gradio app in `space/`: query box, optional schema or file, examples from step 1, result panels
-- [x] Space card (title, short description, license, links to the two datasets) and `requirements.txt` pinned to this repo's main branch, like the text-to-SQL Space
+- [x] Static page in `space/`: query box, optional schema or file, examples from step 1, result panels; `web_build` packs the Python code for it
+- [x] Space card (title, short description, license, links to the two datasets)
+- [x] CI runs the page's examples in Pyodide under Node (`space/check.mjs`)
 - [x] CI workflow for this project's tests
 - [x] README: what it does, how to run it locally, the limits table
 - [ ] Upload to the Hub as a Space (`bhargavis/sqlite-to-duckdb`)
@@ -45,9 +46,8 @@ No model and no GPU: the Space runs on the free CPU tier.
 
 - Converting DDL (`CREATE TABLE`, indexes, triggers) or `INSERT`/`UPDATE`: queries only.
 - Other source dialects.
-- Storing uploaded databases or queries: nothing is kept after a request.
+- Storing databases or queries: they never leave the visitor's browser.
 
 ## Open questions
 
 - Name on the Hub: `sqlite-to-duckdb` (proposed).
-- Database upload on a public Space: files stay in a temporary folder for one request only; the size cap keeps the free CPU responsive. Upload could be left out of the first version if that is a concern.

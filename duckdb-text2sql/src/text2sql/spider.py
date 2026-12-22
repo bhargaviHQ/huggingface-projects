@@ -25,7 +25,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import duckdb
-import pyarrow as pa
 import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.annotate_types import annotate_types
@@ -85,6 +84,8 @@ def _q(name: str) -> str:
 
 
 def copy_sqlite_to_duckdb(sqlite_path: Path, duck_path: Path) -> None:
+    import pyarrow as pa  # imported here so that converting a query does not need it (a 17 MB download in a browser)
+
     src = _sqlite_connect(sqlite_path)
     duck_path.unlink(missing_ok=True)
     with duckdb.connect(str(duck_path)) as dst:
@@ -105,17 +106,19 @@ def copy_sqlite_to_duckdb(sqlite_path: Path, duck_path: Path) -> None:
     src.close()
 
 
-_ARROW_TYPES = {"BIGINT": pa.int64(), "DOUBLE": pa.float64(), "BLOB": pa.binary(), "VARCHAR": pa.string()}
+_ARROW_TYPES = {"BIGINT": "int64", "DOUBLE": "float64", "BLOB": "binary", "VARCHAR": "string"}
 
 
-def _arrow_column(values: list, duck_type: str) -> pa.Array:
+def _arrow_column(values: list, duck_type: str):
+    import pyarrow as pa
+
     if duck_type in ("BIGINT", "DOUBLE"):
         values = [None if v is None or _is_blank(v) else v for v in values]
     if duck_type == "DOUBLE":
         values = [None if v is None else float(v) for v in values]
     elif duck_type == "VARCHAR":  # mixed-type columns keep SQLite's text form of each value
         values = [v if v is None or isinstance(v, str) else str(v) for v in values]
-    return pa.array(values, type=_ARROW_TYPES[duck_type])
+    return pa.array(values, type=pa.type_for_alias(_ARROW_TYPES[duck_type]))
 
 
 # --------------------------------------------------------------------------- per-example verification

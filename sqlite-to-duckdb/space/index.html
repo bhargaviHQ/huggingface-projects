@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQLite to DuckDB</title>
+<style>
+  :root {
+    --bg: #fafaf8; --panel: #ffffff; --text: #1d1d1b; --muted: #66665f; --border: #dcdcd4;
+    --accent: #8a6508; --accent-text: #ffffff; --code-bg: #f3f3ee; --error: #b3261e; --ok: #2e6b30;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --panel: #1f1f1c; --text: #ececE6; --muted: #a3a39a; --border: #3a3a35;
+      --accent: #e0b23c; --accent-text: #161614; --code-bg: #272723; --error: #ff8a80; --ok: #8fd18f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1rem; margin: 20px 0 6px; }
+  .panel > h2:first-child { margin-top: 0; }
+  p { margin: 0 0 12px; }
+  a { color: inherit; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .error { color: var(--error); }
+  .ok { color: var(--ok); }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 16px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid > * { min-width: 0; }
+  @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  label { font-weight: 600; display: block; margin-bottom: 6px; }
+  textarea, select { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+                     border-radius: 6px; padding: 8px; font: inherit; }
+  textarea, pre { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  textarea { resize: vertical; }
+  input[type=file] { width: 100%; font: inherit; font-size: 13px; color: var(--muted); }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer;
+           background: var(--accent); color: var(--accent-text); }
+  button.secondary { background: none; color: var(--text); border: 1px solid var(--border); font-weight: 400;
+                     font-size: 13px; padding: 4px 10px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  pre { background: var(--code-bg); border-radius: 6px; padding: 12px; margin: 0; white-space: pre-wrap;
+        overflow-wrap: anywhere; }
+  ul { margin: 0; padding-left: 20px; }
+  .table-wrap { overflow: auto; max-height: 420px; border: 1px solid var(--border); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.null { color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SQLite to DuckDB</h1>
+  <p class="muted">
+    Paste a SQLite query and get the DuckDB version, with the reason for every change beyond syntax. Choose the
+    SQLite database to run both queries and compare the rows. Everything runs in this page: the query and the
+    database are not uploaded.
+  </p>
+
+  <div class="panel grid">
+    <div>
+      <label for="sql">SQLite query</label>
+      <textarea id="sql" rows="8" spellcheck="false" placeholder="SELECT name FROM singer WHERE song_name LIKE '%hey%'"></textarea>
+      <div class="row">
+        <button id="convert" disabled>Convert</button>
+        <span id="status" role="status">Loading Python and DuckDB (about 21 MB, cached by your browser)...</span>
+      </div>
+    </div>
+    <div>
+      <label for="example">Examples</label>
+      <select id="example" disabled><option value="" disabled selected>Choose one to run it</option></select>
+      <h2><label for="file">SQLite database (optional, up to 50 MB)</label></h2>
+      <input type="file" id="file" accept=".sqlite,.sqlite3,.db" disabled>
+      <div class="row small"><span id="db-name"></span><button id="remove" class="secondary" hidden>Remove</button></div>
+      <details id="schema-panel">
+        <summary>Or paste the schema</summary>
+        <p class="muted small">Some changes need the column types. Used only without a database.</p>
+        <textarea id="schema" rows="5" spellcheck="false" aria-label="CREATE TABLE statements"
+                  placeholder="CREATE TABLE singer (id INTEGER, name TEXT);"></textarea>
+      </details>
+    </div>
+  </div>
+
+  <div class="panel" id="result" hidden>
+    <h2>DuckDB query</h2>
+    <pre id="duckdb-sql"></pre>
+    <h2>Check</h2>
+    <p id="verdict"></p>
+    <h2>Changes beyond syntax</h2>
+    <p id="no-rewrites">None.</p>
+    <ul id="rewrites"></ul>
+    <div id="rows">
+      <h2 id="preview"></h2>
+      <div class="grid">
+        <div><p class="muted small">SQLite</p><div class="table-wrap"><table id="sqlite-rows"></table></div></div>
+        <div><p class="muted small">DuckDB</p><div class="table-wrap"><table id="duckdb-rows"></table></div></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="muted small" style="margin-top:24px">
+    Measured on 9,568 Spider and BIRD queries, it returns the same rows for 88% to 93% of them and is clearly wrong
+    for about 2%.
+    <a href="https://github.com/bhargaviHQ/huggingface-projects/tree/main/sqlite-to-duckdb">What it gets wrong, and the code</a>.
+  </p>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
