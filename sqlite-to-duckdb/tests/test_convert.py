@@ -91,3 +91,8 @@ def test_schema_uses_sqlite_affinity():
 def test_schema_accepts_only_create_table(ddl):
     with pytest.raises(ValueError, match="only contain CREATE TABLE"):
         schema_from_ddl(ddl)
+
+
+@pytest.mark.parametrize("schema", [None, {"t": {"a": "VARCHAR"}}])
+def test_not_like_stays_negated(schema):
+    assert convert("SELECT a FROM t WHERE a NOT LIKE '%x%'", schema).sql == "SELECT a FROM t WHERE a NOT ILIKE '%x%'"

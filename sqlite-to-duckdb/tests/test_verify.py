@@ -28,6 +28,11 @@ def test_same_rows_after_a_rewrite(db):
     assert sorted(c.sqlite_rows) == sorted(c.duckdb_rows) == [("Ada",), ("Bo",)]
 
 
+def test_not_like_stays_negated(db):
+    c = verify("SELECT name FROM singer WHERE song_name NOT LIKE '%hey%'", *db)
+    assert c.verdict == "same" and sorted(c.duckdb_rows) == [("Cy",), ("Di",)]
+
+
 def test_column_names_are_each_engines_own(db):
     c = verify("SELECT name AS who, count(*) FROM singer WHERE id = 1 GROUP BY name", *db)
     assert c.sqlite_columns == ["who", "count(*)"] and c.duckdb_columns == ["who", "count_star()"]

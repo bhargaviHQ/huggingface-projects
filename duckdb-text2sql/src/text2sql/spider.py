@@ -159,6 +159,15 @@ def _columns_outside_aggregates(node: exp.Expression):
             yield from _columns_outside_aggregates(child)
 
 
+def like_to_ilike(expr: exp.Expression) -> bool:
+    """Replace every LIKE by ILIKE, in place; True if there was one. NOT LIKE is a flag on the node
+    (negate), so all of its arguments have to be kept."""
+    likes = list(expr.find_all(exp.Like))
+    for like in likes:
+        like.replace(exp.ILike(**like.args))
+    return bool(likes)
+
+
 def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expression, list[str]]:
     """Rewrite SQLite-only behaviour into standard SQL that DuckDB accepts.
 
@@ -169,12 +178,7 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
       aggregated. They are added to GROUP BY; execution verification later rejects the rewrite
       if it changes the result.
     """
-    applied: list[str] = []
-    # SQLite LIKE is case-insensitive (for ASCII); DuckDB LIKE is case-sensitive.
-    for like in list(expr.find_all(exp.Like)):
-        like.replace(exp.ILike(this=like.this, expression=like.expression))
-        if "like_to_ilike" not in applied:
-            applied.append("like_to_ilike")
+    applied = ["like_to_ilike"] if like_to_ilike(expr) else []
     known = {c.lower() for cols in schema.values() for c in cols}
     for col in list(expr.find_all(exp.Column)):
         ident = col.this

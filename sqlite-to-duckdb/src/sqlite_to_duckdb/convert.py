@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
-from text2sql.spider import transpile_with_fixes
+from text2sql.spider import like_to_ilike, transpile_with_fixes
 
 # why each rewrite is needed; the names are the ones text2sql.spider records
 REASONS = {
@@ -117,8 +117,6 @@ def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: s
     if not schema and "like_to_ilike" not in applied:
         # fix_sqlite_quirks runs only with a schema; LIKE needs none
         expr = sqlglot.parse_one(sql, read="sqlite")
-        if expr.find(exp.Like):
-            for like in list(expr.find_all(exp.Like)):
-                like.replace(exp.ILike(this=like.this, expression=like.expression))
+        if like_to_ilike(expr):
             out, applied = expr.sql("duckdb"), ["like_to_ilike", *applied]
     return Conversion(out, method, [Rewrite(n, REASONS[n]) for n in applied])
