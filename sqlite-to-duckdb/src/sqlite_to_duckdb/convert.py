@@ -35,6 +35,9 @@ REASONS = {
                    "the single row is dropped.",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG (for example strftime('%Y', ...) "
                       "minus a year); DuckDB raises an error, so the text is cast with TRY_CAST(... AS DOUBLE).",
+    "comparison_cast": "SQLite compares text with a number by reading the text as a number when all of it is one, and "
+                       "otherwise as not equal; DuckDB raises an error or fails on the first text that is not a "
+                       "number, so one side gets a cast.",
     "number_to_text": "SQLite compares a text column with a number as text; DuckDB tries to convert the column to "
                       "a number, so the number is written as a string.",
 }

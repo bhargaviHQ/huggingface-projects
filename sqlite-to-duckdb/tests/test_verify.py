@@ -136,3 +136,14 @@ def test_first_difference():
 ])
 def test_bare_columns_take_sqlites_row(db, sql):
     assert verify(sql, *db).verdict == "same"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT name FROM singer WHERE id NOT IN (SELECT grade FROM singer)",
+    "SELECT a.name FROM singer a JOIN singer b ON a.id = b.grade - 8",
+    "SELECT points FROM score JOIN singer ON points = grade + 1",
+    "SELECT name FROM singer WHERE id != 'null'",
+    "SELECT name FROM singer WHERE grade < (SELECT avg(points) FROM score)",
+])
+def test_text_compared_with_numbers(db, sql):
+    assert verify(sql, *db).verdict == "same"

@@ -327,6 +327,67 @@ def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     return expr, applied
 
 
+def _is_int(node: exp.Expression) -> bool:
+    return node.type is not None and node.type.is_type(*exp.DataType.INTEGER_TYPES)
+
+
+def _is_numeric(node: exp.Expression) -> bool:
+    return node.type is not None and node.type.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """comparison_cast: text compared with a number where neither side is a number literal
+    (fix_text_numbers handles those). DuckDB raises an error, or converts the text and fails on
+    the first value that is not a number. Needs types, like fix_text_numbers, and runs after it.
+
+    - a number column and a text column: SQLite reads the text as a number if all of it is one, and
+      otherwise the two are not equal. Here TRY_CAST(text AS DOUBLE), which is NULL for other text.
+      For <> and IN that NULL would lose rows (NOT IN returns none at all), so there an integer is
+      compared as text instead; '01' and 1 then differ, which in SQLite they do not.
+    - a number column = 'null' or IN ('null', ...), a string that is not a number: never equal; compared as text.
+    - a text column and a computed number, such as (SELECT avg(x) ...): SQLite compares as text.
+    """
+    applied: list[str] = []
+
+    def cast(node: exp.Expression, to: str) -> None:
+        cls = exp.TryCast if to == "DOUBLE" else exp.Cast
+        inner = node.this if isinstance(node, exp.Alias) else node
+        inner.replace(cls(this=inner.copy(), to=exp.DataType.build(to)))
+        applied[:] = ["comparison_cast"]
+
+    for node in list(expr.find_all(*_COMPARISONS)):
+        for num, text in ((node.this, node.expression), (node.expression, node.this)):
+            if not (_is_numeric(num) and _is_text(text)) or isinstance(num, exp.Literal):
+                continue
+            if isinstance(num, exp.Column) and isinstance(text, exp.Column):
+                if isinstance(node, exp.NEQ) and _is_int(num):
+                    cast(num, "TEXT")
+                else:
+                    cast(text, "DOUBLE")
+            elif isinstance(num, exp.Column) and text.is_string:
+                if isinstance(node, (exp.EQ, exp.NEQ)) and not _is_number(text.this):
+                    cast(num, "TEXT")
+            elif isinstance(text, exp.Column) and not isinstance(num, exp.Neg):
+                cast(num, "TEXT")
+            break
+    for node in list(expr.find_all(exp.In)):
+        if _is_int(node.this) and any(v.is_string and not _is_number(v.this) for v in node.expressions):
+            for v in node.expressions:
+                _as_text(v)
+            cast(node.this, "TEXT")
+        query = node.args.get("query")
+        select = query.unnest() if query else None
+        if not isinstance(select, exp.Select) or len(select.expressions) != 1:
+            continue
+        item = select.expressions[0]
+        value = item.this if isinstance(item, exp.Alias) else item
+        if _is_int(node.this) and _is_text(value):
+            cast(node.this, "TEXT")
+        elif _is_text(node.this) and _is_int(value):
+            cast(item, "TEXT")
+    return expr, applied
+
+
 def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> str:
     """SQLite -> DuckDB.
 
@@ -343,7 +404,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_bare_columns, and ILIKE without a schema); off by default, so that a rebuild
+    the datasets were published (fix_bare_columns, fix_mixed_comparisons, and ILIKE without a schema); off by default, so that a rebuild
     gives the same dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
@@ -360,6 +421,9 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
         if text_numbers:
             expr, more = fix_text_numbers(expr)
+            applied += more
+        if later_fixes:
+            expr, more = fix_mixed_comparisons(expr)
             applied += more
     return expr.sql("duckdb"), applied
 

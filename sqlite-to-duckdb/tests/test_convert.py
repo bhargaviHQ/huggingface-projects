@@ -35,7 +35,8 @@ def test_double_quoted_string_becomes_a_string():
 def test_bare_column_is_added_to_group_by():
     c = convert("SELECT T2.name ,  count(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id  =  T2.stadium_id "
                 "GROUP BY T1.stadium_id", schema_from_ddl(SPIDER))
-    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name") and names(c) == ["bare_group_by_column"]
+    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name")
+    assert names(c) == ["bare_group_by_column", "comparison_cast"]  # concert.stadium_id is text, stadium's is int
 
 
 def test_number_compared_with_a_text_column_becomes_text():
@@ -66,7 +67,7 @@ def test_qualified_types_columns_without_a_table():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
-                            "number_to_text", "bare_column"}
+                            "number_to_text", "bare_column", "comparison_cast"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -120,3 +121,27 @@ def test_bare_column_without_group_by(sql, expected):
 ])
 def test_columns_that_are_not_bare(sql):
     assert names(convert(sql)) == []
+
+
+TYPES = {"n": {"i": "BIGINT", "r": "DOUBLE"}, "s": {"t": "VARCHAR", "k": "BIGINT"}}
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT n.i FROM n JOIN s ON n.i = s.t", "SELECT n.i FROM n JOIN s ON n.i = TRY_CAST(s.t AS DOUBLE)"),
+    ("SELECT n.i FROM n JOIN s ON n.i <> s.t", "SELECT n.i FROM n JOIN s ON CAST(n.i AS TEXT) <> s.t"),
+    ("SELECT n.i FROM n WHERE n.i NOT IN (SELECT s.t FROM s)",
+     "SELECT n.i FROM n WHERE NOT CAST(n.i AS TEXT) IN (SELECT s.t FROM s)"),
+    ("SELECT s.t FROM s WHERE s.t IN (SELECT n.i AS x FROM n)",
+     "SELECT s.t FROM s WHERE s.t IN (SELECT CAST(n.i AS TEXT) AS x FROM n)"),
+    ("SELECT n.i FROM n WHERE n.i <> 'null'", "SELECT n.i FROM n WHERE CAST(n.i AS TEXT) <> 'null'"),
+    ("SELECT n.i FROM n WHERE n.i IN ('null', 5)", "SELECT n.i FROM n WHERE CAST(n.i AS TEXT) IN ('null', '5')"),
+])
+def test_comparison_casts(sql, expected):
+    c = convert(sql, TYPES)
+    assert c.sql == expected and names(c) == ["comparison_cast"]
+
+
+@pytest.mark.parametrize("sql", ["SELECT n.i FROM n JOIN s ON n.i = s.k", "SELECT n.i FROM n WHERE n.i = '5'",
+                                 "SELECT n.i FROM n WHERE n.i IN (SELECT s.k FROM s)"])
+def test_no_cast_when_the_types_agree(sql):
+    assert names(convert(sql, TYPES)) == []
