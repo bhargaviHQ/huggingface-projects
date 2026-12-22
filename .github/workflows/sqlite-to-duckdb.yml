@@ -1,0 +1,43 @@
+name: sqlite-to-duckdb tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sqlite-to-duckdb/**"
+      - "duckdb-text2sql/src/**"  # sqlite-to-duckdb imports text2sql
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/sqlite-to-duckdb.yml"
+  pull_request:
+    paths:
+      - "sqlite-to-duckdb/**"
+      - "duckdb-text2sql/src/**"  # sqlite-to-duckdb imports text2sql
+      - "duckdb-text2sql/pyproject.toml"
+      - ".github/workflows/sqlite-to-duckdb.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: sqlite-to-duckdb
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: sqlite-to-duckdb/uv.lock
+      - name: Run tests
+        run: uv run --locked pytest -q
