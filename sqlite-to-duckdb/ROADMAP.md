@@ -32,12 +32,14 @@ No model and no GPU: the Space runs on the free CPU tier.
 - [x] List the SQLite features it does not convert, each with an example (README, What it gets wrong)
 - [ ] Fix the most common causes in text2sql's conversion: bare columns without GROUP BY, text compared with a number, SQLite's reading of text as a number
 
-## Step 4: the Space
+## Step 4: the Space (code done; not yet uploaded)
 
-- [ ] Gradio app in `space/`: query box, optional schema or file, examples from step 1, result panels
-- [ ] Space card (title, short description, license, links to the two datasets) and `requirements.txt` pinned to this repo's main branch, like the text-to-SQL Space
-- [ ] CI workflow for this project's tests
-- [ ] README: what it does, how to run it locally, the limits table
+- [x] Gradio app in `space/`: query box, optional schema or file, examples from step 1, result panels
+- [x] Space card (title, short description, license, links to the two datasets) and `requirements.txt` pinned to this repo's main branch, like the text-to-SQL Space
+- [x] CI workflow for this project's tests
+- [x] README: what it does, how to run it locally, the limits table
+- [ ] Upload to the Hub as a Space (`bhargavis/sqlite-to-duckdb`)
+- [ ] Show column names in the result tables (verify keeps only the rows)
 
 ## Not planned
 

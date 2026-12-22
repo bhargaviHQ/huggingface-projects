@@ -1,6 +1,11 @@
 # sqlite-to-duckdb
 
-Converts a SQLite query to DuckDB, explains each change it makes, and, given the database, checks that both return the same rows. It reuses the conversion that built the [Spider-DuckDB](https://huggingface.co/datasets/bhargavis/spider-duckdb) and BIRD-DuckDB datasets in [`../duckdb-text2sql`](../duckdb-text2sql). Work in progress; see [ROADMAP.md](ROADMAP.md).
+Converts a SQLite query to DuckDB, explains each change it makes, and, given the database, checks that both return the same rows. It reuses the conversion that built the [Spider-DuckDB](https://huggingface.co/datasets/bhargavis/spider-duckdb) and BIRD-DuckDB datasets in [`../duckdb-text2sql`](../duckdb-text2sql). The app is in [`space/`](space/); its logic is `src/sqlite_to_duckdb/demo.py`, with tests. See [ROADMAP.md](ROADMAP.md) for what is left.
+
+```bash
+uv run pytest -q                                              # tests
+uv run --with gradio==6.33.0 python space/app.py              # the app on http://127.0.0.1:7860
+```
 
 ## How often it works
 
