@@ -11,6 +11,7 @@ Two results match when they contain the same rows. Rules:
 from __future__ import annotations
 
 import datetime as dt
+import sys
 import threading
 from collections import Counter
 from decimal import Decimal
@@ -70,7 +71,10 @@ def run_query(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int | N
 
     sandbox=True is for untrusted SQL: external access is disabled and the text must be exactly one
     SELECT-type statement (DuckDB would otherwise run every statement in "SELECT 1; SELECT 2").
-    max_rows stops fetching after that many rows, so a runaway join cannot exhaust memory."""
+    max_rows stops fetching after that many rows, so a runaway join cannot exhaust memory.
+
+    In a browser (Pyodide) there are no threads, so timeout_s is not enforced here: the page has to
+    stop the worker that runs the query."""
     return query_table(db_path, sql, timeout_s, threads, sandbox, max_rows)[1]
 
 
@@ -86,7 +90,8 @@ def query_table(db_path: Path, sql: str, timeout_s: float = 10.0, threads: int |
             if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
                 raise UnsafeQuery("expected exactly one SELECT statement")
         timer = threading.Timer(timeout_s, con.interrupt)
-        timer.start()
+        if sys.platform != "emscripten":
+            timer.start()
         try:
             result = con.execute(sql)
             rows = result.fetchall() if max_rows is None else result.fetchmany(max_rows)
