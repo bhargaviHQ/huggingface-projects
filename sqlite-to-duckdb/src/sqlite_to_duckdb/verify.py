@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from text2sql.compare import results_match, run_query
+from text2sql.compare import query_table, results_match
 from text2sql.spider import copy_sqlite_to_duckdb, duckdb_schema, is_ordered, limit_tie
 
 from .convert import METHODS, Conversion, check_query, convert
@@ -53,6 +53,8 @@ class Check:
     conversion: Conversion | None   # the conversion the verdict is about
     sqlite_rows: list = field(default_factory=list)
     duckdb_rows: list = field(default_factory=list)
+    sqlite_columns: list[str] = field(default_factory=list)  # each engine's own names
+    duckdb_columns: list[str] = field(default_factory=list)
     detail: str = ""                # error text, or the first difference
     tried: list[str] = field(default_factory=list)  # methods tried, in order
 
@@ -79,13 +81,15 @@ def _connect(path: Path) -> sqlite3.Connection:
     return con
 
 
-def run_sqlite(path: Path, sql: str, timeout_s: float = TIMEOUT_S, max_rows: int = MAX_ROWS) -> list[tuple]:
-    """Rows of one query, read-only; raises sqlite3.Error on failure, including the timeout."""
+def run_sqlite(path: Path, sql: str, timeout_s: float = TIMEOUT_S,
+               max_rows: int = MAX_ROWS) -> tuple[list[str], list[tuple]]:
+    """Column names and rows of one query, read-only; raises sqlite3.Error on failure, including the timeout."""
     con = _connect(path)
     deadline = time.monotonic() + timeout_s
     con.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
     try:
-        return con.execute(sql).fetchmany(max_rows + 1)
+        cur = con.execute(sql)
+        return [d[0] for d in cur.description], cur.fetchmany(max_rows + 1)
     finally:
         con.close()
 
@@ -102,8 +106,13 @@ def prepare(sqlite_path: Path, work: Path) -> Path:
     return duck
 
 
+def _duck_table(duck_path: Path, sql: str, timeout_s: float = TIMEOUT_S,
+                max_rows: int = MAX_ROWS) -> tuple[list[str], list]:
+    return query_table(duck_path, sql, timeout_s=timeout_s, threads=1, sandbox=True, max_rows=max_rows + 1)
+
+
 def _duck(duck_path: Path, sql: str, timeout_s: float = TIMEOUT_S, max_rows: int = MAX_ROWS) -> list:
-    return run_query(duck_path, sql, timeout_s=timeout_s, threads=1, sandbox=True, max_rows=max_rows + 1)
+    return _duck_table(duck_path, sql, timeout_s, max_rows)[1]
 
 
 def first_difference(gold: list, pred: list) -> str:
@@ -146,7 +155,7 @@ def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIME
            max_rows: int = MAX_ROWS) -> Check:
     check_query(sql)
     try:
-        gold = run_sqlite(sqlite_path, sql, timeout_s, max_rows)
+        gold_cols, gold = run_sqlite(sqlite_path, sql, timeout_s, max_rows)
     except sqlite3.Error as e:
         return Check("sqlite_error", None, detail=str(e))
     if len(gold) > max_rows:
@@ -158,20 +167,20 @@ def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIME
         conv = convert(sql, schema, method)
         tried.append(method)
         try:
-            pred = _duck(duck_path, conv.sql, timeout_s, max_rows)
+            cols, pred = _duck_table(duck_path, conv.sql, timeout_s, max_rows)
         except Exception as e:  # noqa: BLE001 - any DuckDB failure is the verdict
-            check = check or Check("duckdb_error", conv, gold, detail=str(e).splitlines()[0])
+            check = check or Check("duckdb_error", conv, gold, [], gold_cols, detail=str(e).splitlines()[0])
             continue
         if len(pred) > max_rows:
-            return Check("too_many_rows", conv, gold, tried=tried)
+            return Check("too_many_rows", conv, gold, [], gold_cols, tried=tried)
         tie = limit_tie(conv.sql, duck_path, run=lambda d, s: _duck(d, s, timeout_s, max_rows))
         if tie:  # the same rows or not, they depend on tie-breaking
-            return Check("tie", conv, gold, pred, tried=tried)
+            return Check("tie", conv, gold, pred, gold_cols, cols, tried=tried)
         if results_match(gold, pred, ordered):
-            return Check("same" if gold else "same_empty", conv, gold, pred, tried=tried)
+            return Check("same" if gold else "same_empty", conv, gold, pred, gold_cols, cols, tried=tried)
         if ordered and results_match(gold, pred, False) and not order_keys_unique(conv.sql, duck_path):
-            return Check("tie_order", conv, gold, pred, tried=tried)
+            return Check("tie_order", conv, gold, pred, gold_cols, cols, tried=tried)
         if check is None or check.verdict == "duckdb_error":
-            check = Check("different", conv, gold, pred, first_difference(gold, pred))
+            check = Check("different", conv, gold, pred, gold_cols, cols, first_difference(gold, pred))
     check.tried = tried
     return check

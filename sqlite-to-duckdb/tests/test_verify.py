@@ -28,6 +28,13 @@ def test_same_rows_after_a_rewrite(db):
     assert sorted(c.sqlite_rows) == sorted(c.duckdb_rows) == [("Ada",), ("Bo",)]
 
 
+def test_column_names_are_each_engines_own(db):
+    c = verify("SELECT name AS who, count(*) FROM singer WHERE id = 1 GROUP BY name", *db)
+    assert c.sqlite_columns == ["who", "count(*)"] and c.duckdb_columns == ["who", "count_star()"]
+    failed = verify("SELECT count(*) AS n FROM v", *db)  # the view is not in the DuckDB copy
+    assert failed.sqlite_columns == ["n"] and failed.duckdb_columns == []
+
+
 def test_typed_conversion_is_tried_when_plain_fails(db):
     # grade holds 'K', so it stays text in DuckDB. SQLite compares it with 9 as text; DuckDB, given the plain
     # conversion, tries to turn every grade into a number and fails on 'K'
