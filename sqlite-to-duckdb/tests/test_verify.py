@@ -47,6 +47,22 @@ def test_a_limit_through_ties_is_flagged(db):
     assert c.verdict == "tie"
 
 
+def test_different_rows_from_a_tie_are_a_tie(db):
+    # Ada and Bo both have 10 points; SQLite and DuckDB may each keep a different one
+    c = verify("SELECT s.name FROM score JOIN singer s ON s.id = score.singer_id ORDER BY points DESC LIMIT 1", *db)
+    assert c.verdict == "tie" and c.tried == ["plain"]
+
+
+def test_tied_rows_in_another_order_are_not_different(db):
+    from sqlite_to_duckdb import verify as v
+
+    c = v.verify("SELECT name, grade FROM singer ORDER BY grade", *db)  # Ada and Cy both have grade 9
+    assert c.verdict in ("same", "tie_order")
+    assert not v.order_keys_unique("SELECT name FROM singer ORDER BY grade", db[1])
+    assert v.order_keys_unique("SELECT name FROM singer ORDER BY id DESC", db[1])
+    assert v.order_keys_unique("SELECT name, id FROM singer ORDER BY 2", db[1])
+
+
 def test_no_rows_is_not_called_verified(db):
     assert verify("SELECT name FROM singer WHERE id > 10", *db).verdict == "same_empty"
 

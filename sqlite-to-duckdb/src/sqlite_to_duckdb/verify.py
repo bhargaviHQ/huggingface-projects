@@ -32,8 +32,10 @@ HEADER = b"SQLite format 3\x00"
 VERDICTS = {
     "same": "Both return the same rows.",
     "same_empty": "Both return no rows, so the data cannot tell whether the conversion is right.",
-    "tie": "Same rows, but a LIMIT cuts through rows that tie on the ORDER BY, so which rows come back "
-           "depends on tie-breaking, which differs between the engines.",
+    "tie": "A LIMIT cuts through rows that tie on the ORDER BY, so which rows come back depends on "
+           "tie-breaking, which differs between the engines: the rows cannot be compared.",
+    "tie_order": "The same rows, but rows that tie on the ORDER BY come back in a different order; "
+                 "neither engine promises an order for them.",
     "different": "The DuckDB query returns different rows.",
     "duckdb_error": "The DuckDB query fails.",
     "sqlite_error": "The query fails in SQLite, so there is nothing to compare with.",
@@ -115,6 +117,31 @@ def first_difference(gold: list, pred: list) -> str:
     return "the same rows in a different order, and the query has an ORDER BY"
 
 
+def order_keys_unique(sql: str, duck_path: Path) -> bool:
+    """True if no two rows share the values of the top-level ORDER BY, so the order is fully decided.
+    False when they do, or when the keys cannot be checked on their own (then the order is not trusted)."""
+    from sqlglot import exp, parse_one
+
+    try:
+        tree = parse_one(sql, read="duckdb")
+        order = tree.args.get("order")
+        if not isinstance(tree, exp.Select) or not order:
+            return False
+        keys = [o.this.copy() for o in order.expressions]
+        if any(isinstance(k, exp.Literal) for k in keys):  # ORDER BY 1: resolve to the select item
+            items = [e.this if isinstance(e, exp.Alias) else e for e in tree.expressions]
+            keys = [items[int(k.name) - 1].copy() if isinstance(k, exp.Literal) and k.is_int else k for k in keys]
+        probe = tree.copy()
+        probe.set("order", None)
+        probe.set("limit", None)
+        probe.set("expressions", [exp.alias_(k, f"__k{i}") for i, k in enumerate(keys)])
+        counted = exp.select("count(*) = count(DISTINCT (" + ", ".join(f"__k{i}" for i in range(len(keys))) + "))") \
+            .from_(probe.subquery("t"))
+        return bool(_duck(duck_path, counted.sql("duckdb"))[0][0])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIMEOUT_S,
            max_rows: int = MAX_ROWS) -> Check:
     check_query(sql)
@@ -137,10 +164,13 @@ def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIME
             continue
         if len(pred) > max_rows:
             return Check("too_many_rows", conv, gold, tried=tried)
+        tie = limit_tie(conv.sql, duck_path, run=lambda d, s: _duck(d, s, timeout_s, max_rows))
+        if tie:  # the same rows or not, they depend on tie-breaking
+            return Check("tie", conv, gold, pred, tried=tried)
         if results_match(gold, pred, ordered):
-            if limit_tie(conv.sql, duck_path, run=lambda d, s: _duck(d, s, timeout_s, max_rows)):
-                return Check("tie", conv, gold, pred, tried=tried)
             return Check("same" if gold else "same_empty", conv, gold, pred, tried=tried)
+        if ordered and results_match(gold, pred, False) and not order_keys_unique(conv.sql, duck_path):
+            return Check("tie_order", conv, gold, pred, tried=tried)
         if check is None or check.verdict == "duckdb_error":
             check = Check("different", conv, gold, pred, first_difference(gold, pred))
     check.tried = tried
