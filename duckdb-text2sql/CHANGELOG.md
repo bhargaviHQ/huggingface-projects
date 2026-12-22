@@ -11,6 +11,7 @@
 
 ### Training
 - Long GRPO runs survive a failed checkpoint push and a hanging query, end themselves after 30 minutes without progress, and refuse to mix with an earlier run's checkpoints. The smoke test covers pushing and resuming. No long run has been done yet.
+- `python -m text2sql.fastkernels` installs causal-conv1d from a wheel saved by an earlier Kaggle session with the same torch, and compiles and saves one otherwise. Compiling took 25 minutes of GPU time per session. The GRPO and rl-study notebooks use it.
 
 ## 1.1.0 (2026-12-10)
 
