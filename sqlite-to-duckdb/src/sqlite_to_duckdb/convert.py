@@ -36,6 +36,9 @@ REASONS = {
 }
 
 
+METHODS = ("plain", "typed", "qualified")  # text2sql.spider.TRANSPILE_METHODS, in the order verify tries them
+
+
 class NotAQuery(ValueError):
     """The input is not exactly one SELECT statement."""
 
@@ -49,7 +52,7 @@ class Rewrite:
 @dataclass
 class Conversion:
     sql: str
-    method: str                      # plain (syntax only) or typed (with a schema)
+    method: str                      # plain (syntax only), typed or qualified (with a schema)
     rewrites: list[Rewrite] = field(default_factory=list)
 
 
@@ -103,10 +106,12 @@ def schema_from_ddl(ddl: str) -> dict[str, dict[str, str]]:
 
 
 def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: str | None = None) -> Conversion:
-    """Convert one SQLite SELECT. method: plain or typed; by default typed when a schema is given."""
+    """Convert one SQLite SELECT. method: plain, typed or qualified; by default typed when a schema is given.
+    typed only knows the type of columns written with their table (T1.grade); qualified first adds the
+    table to every column, so it types all of them, at the cost of a rewritten query."""
     check_query(sql)
     method = method or ("typed" if schema else "plain")
-    if method not in ("plain", "typed"):
+    if method not in METHODS:
         raise ValueError(f"unknown method {method!r}")
     out, applied = transpile_with_fixes(sql, method, schema or None, text_numbers=bool(schema))
     if not schema and "like_to_ilike" not in applied:

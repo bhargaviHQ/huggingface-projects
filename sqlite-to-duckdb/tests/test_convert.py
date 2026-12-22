@@ -56,6 +56,14 @@ def test_without_rewrites_the_query_is_only_reformatted():
     assert c.sql == "SELECT COUNT(*) FROM singer" and c.rewrites == [] and c.method == "typed"
 
 
+def test_qualified_types_columns_without_a_table():
+    schema = schema_from_ddl(BIRD)
+    sql = "SELECT forename FROM drivers WHERE nationality = 9"
+    assert convert(sql, schema).rewrites == []  # typed: nationality has no table, so no type
+    c = convert(sql, schema, "qualified")
+    assert "nationality = '9'" in c.sql and [r.name for r in c.rewrites] == ["number_to_text"]
+
+
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
                             "number_to_text"}
