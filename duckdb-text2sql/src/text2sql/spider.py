@@ -344,9 +344,11 @@ def _order_keys(select: exp.Select) -> list[exp.Expression] | None:
     return keys
 
 
-def limit_tie(sql: str, duck_path: Path) -> bool:
+def limit_tie(sql: str, duck_path: Path, run=None) -> bool:
     """True if some ORDER BY ... LIMIT k in the query (top level or an uncorrelated subquery) has
-    a tie between row k and row k+1, so the rows it keeps depend on how ties are broken."""
+    a tie between row k and row k+1, so the rows it keeps depend on how ties are broken.
+    run(duck_path, sql) runs the probe queries; pass a sandboxed one for SQL from strangers."""
+    run = run or _run
     try:
         tree = sqlglot.parse_one(sql, read="duckdb")
     except Exception:
@@ -367,7 +369,7 @@ def limit_tie(sql: str, duck_path: Path) -> bool:
                                   *[exp.alias_(key, f"__tie_{i}") for i, key in enumerate(keys)]])
         probe.set("limit", exp.Limit(expression=exp.Literal.number(k + 1)))
         try:
-            rows = _run(duck_path, probe.sql(dialect="duckdb"))
+            rows = run(duck_path, probe.sql(dialect="duckdb"))
         except Exception:
             continue  # e.g. a correlated subquery, which cannot run on its own
         if len(rows) > k and rows[k - 1][-len(keys):] == rows[k][-len(keys):]:
