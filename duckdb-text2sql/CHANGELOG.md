@@ -10,7 +10,8 @@
 - `python -m text2sql.bird --text-numbers` rewrites SQLite's implicit conversions between text and numbers and recovers 40 of the 64 BIRD dev questions rejected with a DuckDB error. Off by default: the published BIRD-DuckDB dataset is still v1 (1,389 questions).
 
 ### Training
-- Long GRPO runs survive a failed checkpoint push and a hanging query, end themselves after 30 minutes without progress, and refuse to mix with an earlier run's checkpoints. The smoke test covers pushing and resuming. No long run has been done yet.
+- Long GRPO runs survive a failed checkpoint push and a hanging query, end themselves after 30 minutes without progress, and refuse to mix with an earlier run's checkpoints. The smoke test covers pushing and resuming.
+- The 400-step run with checkpoints: train reward 0.72 to 0.87, held-out Spider accuracy 67.0% at the start, 70.0% at step 100, 66.3% at step 400; full Spider validation 66.1% to 67.4% (p = 0.24). Results in the README.
 - `python -m text2sql.fastkernels` installs causal-conv1d from a wheel saved by an earlier Kaggle session with the same torch, and compiles and saves one otherwise. Compiling took 25 minutes of GPU time per session. The GRPO and rl-study notebooks use it.
 
 ## 1.1.0 (2026-12-10)
