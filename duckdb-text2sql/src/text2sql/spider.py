@@ -159,6 +159,15 @@ def _columns_outside_aggregates(node: exp.Expression):
             yield from _columns_outside_aggregates(child)
 
 
+def like_to_ilike(expr: exp.Expression) -> bool:
+    """Replace every LIKE by ILIKE, in place; True if there was one. NOT LIKE is a flag on the node
+    (negate), so all of its arguments have to be kept."""
+    likes = list(expr.find_all(exp.Like))
+    for like in likes:
+        like.replace(exp.ILike(**like.args))
+    return bool(likes)
+
+
 def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expression, list[str]]:
     """Rewrite SQLite-only behaviour into standard SQL that DuckDB accepts.
 
@@ -169,12 +178,7 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
       aggregated. They are added to GROUP BY; execution verification later rejects the rewrite
       if it changes the result.
     """
-    applied: list[str] = []
-    # SQLite LIKE is case-insensitive (for ASCII); DuckDB LIKE is case-sensitive.
-    for like in list(expr.find_all(exp.Like)):
-        like.replace(exp.ILike(this=like.this, expression=like.expression))
-        if "like_to_ilike" not in applied:
-            applied.append("like_to_ilike")
+    applied = ["like_to_ilike"] if like_to_ilike(expr) else []
     known = {c.lower() for cols in schema.values() for c in cols}
     for col in list(expr.find_all(exp.Column)):
         ident = col.this
@@ -205,6 +209,54 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
     return expr, applied
 
 
+def _own_nodes(node: exp.Expression, kinds):
+    """Nodes of the given kinds in this SELECT's scope, without looking inside subqueries."""
+    for child in node.iter_expressions():
+        if isinstance(child, (exp.Select, exp.Subquery)):
+            continue
+        if isinstance(child, kinds):
+            yield child
+        yield from _own_nodes(child, kinds)
+
+
+def fix_bare_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """bare_column: SQLite allows SELECT max(capacity), average FROM stadium, without GROUP BY, and
+    takes average from the row that has the maximum. With any other aggregate, or several of min and
+    max, it takes some row. DuckDB wants an aggregate: ARG_MAX_NULL / ARG_MIN_NULL (the plain ones
+    skip rows where the column is NULL) or ANY_VALUE. The result is one row, so ORDER BY goes."""
+    applied: list[str] = []
+    for select in list(expr.find_all(exp.Select)):
+        if select.args.get("group") or any(_own_nodes(select, exp.Window)):
+            continue
+        in_list = [a for item in select.expressions for a in _own_nodes(exp.Tuple(expressions=[item.copy()]), exp.AggFunc)]
+        if not in_list:
+            continue
+        extremes = [a for a in in_list if isinstance(a, (exp.Max, exp.Min))]
+
+        def aggregate(col: exp.Column) -> exp.Expression:
+            if len(extremes) == 1 and not isinstance(extremes[0].this, exp.Distinct):
+                name = "ARG_MAX_NULL" if isinstance(extremes[0], exp.Max) else "ARG_MIN_NULL"
+                return exp.Anonymous(this=name, expressions=[col.copy(), extremes[0].this.copy()])
+            return exp.AnyValue(this=col.copy())
+
+        changed = False
+        for item in list(select.expressions):
+            if isinstance(item, exp.Column) and not isinstance(item.this, exp.Star):
+                item.replace(exp.alias_(aggregate(item), item.this.copy()))  # keeps the column's name
+                changed = True
+            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Select, exp.Subquery)):
+                for col in list(_columns_outside_aggregates(item)):
+                    col.replace(aggregate(col))
+                    changed = True
+        order = select.args.get("order")
+        if order and any(_columns_outside_aggregates(order)):
+            select.set("order", None)
+            changed = True
+        if changed:
+            applied = ["bare_column"]
+    return expr, applied
+
+
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
@@ -232,12 +284,30 @@ def _as_text(node: exp.Expression) -> bool:
     return False
 
 
-def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+# the number at the start of a text, as SQLite reads it: '1988-05-01' is 1988, ' 2.5kg' is 2.5
+_LEADING_NUMBER = r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+
+
+def _sqlite_number(node: exp.Expression) -> exp.Expression:
+    """The number SQLite reads from a text: its leading number, 0 if it has none, NULL for NULL.
+    The parts of a date from strftime are always numbers, so TRY_CAST is enough for them."""
+    double = exp.DataType.build("DOUBLE")
+    if isinstance(node, exp.TimeToStr):
+        return exp.TryCast(this=node.copy(), to=double)
+    number = exp.func("REGEXP_EXTRACT", node.copy(), exp.Literal.string(_LEADING_NUMBER), exp.Literal.number(1),
+                      dialect="duckdb")
+    number = exp.func("COALESCE", exp.TryCast(this=number, to=double), exp.Literal.number(0))
+    return exp.Case().when(exp.Not(this=exp.Is(this=node.copy(), expression=exp.Null())), number)
+
+
+def fix_text_numbers(expr: exp.Expression, sqlite_numbers: bool = False) -> tuple[exp.Expression, list[str]]:
     """SQLite converts between text and numbers where DuckDB raises an error. Needs an expression
     annotated with column types (the typed and qualified transpile methods).
 
     - text_to_number: arithmetic, AVG or SUM on text, such as strftime('%Y', a) - strftime('%Y', b)
-      for an age. SQLite reads the text as a number; here it becomes TRY_CAST(... AS DOUBLE).
+      for an age. SQLite reads the text as a number; here it becomes TRY_CAST(... AS DOUBLE), which
+      is NULL for text that is not a number. With sqlite_numbers it becomes the number SQLite
+      reads (_sqlite_number): the leading digits, or 0.
     - number_to_text: a text column compared with a number, as in `Low Grade` = 9. SQLite gives the
       number the column's text affinity and compares text; here the number becomes a string.
     Where SQLite would answer differently (text that is not a number, numbers stored in a column
@@ -252,6 +322,8 @@ def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     def to_number(node: exp.Expression) -> None:
         if node.is_string and _is_number(node.this):  # '1999' - year: write the number itself
             node.replace(exp.Literal.number(node.this.strip()))
+        elif sqlite_numbers:
+            node.replace(_sqlite_number(node))
         else:
             node.replace(exp.TryCast(this=node.copy(), to=exp.DataType.build("DOUBLE")))
         note("text_to_number")
@@ -275,6 +347,67 @@ def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     return expr, applied
 
 
+def _is_int(node: exp.Expression) -> bool:
+    return node.type is not None and node.type.is_type(*exp.DataType.INTEGER_TYPES)
+
+
+def _is_numeric(node: exp.Expression) -> bool:
+    return node.type is not None and node.type.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """comparison_cast: text compared with a number where neither side is a number literal
+    (fix_text_numbers handles those). DuckDB raises an error, or converts the text and fails on
+    the first value that is not a number. Needs types, like fix_text_numbers, and runs after it.
+
+    - a number column and a text column: SQLite reads the text as a number if all of it is one, and
+      otherwise the two are not equal. Here TRY_CAST(text AS DOUBLE), which is NULL for other text.
+      For <> and IN that NULL would lose rows (NOT IN returns none at all), so there an integer is
+      compared as text instead; '01' and 1 then differ, which in SQLite they do not.
+    - a number column = 'null' or IN ('null', ...), a string that is not a number: never equal; compared as text.
+    - a text column and a computed number, such as (SELECT avg(x) ...): SQLite compares as text.
+    """
+    applied: list[str] = []
+
+    def cast(node: exp.Expression, to: str) -> None:
+        cls = exp.TryCast if to == "DOUBLE" else exp.Cast
+        inner = node.this if isinstance(node, exp.Alias) else node
+        inner.replace(cls(this=inner.copy(), to=exp.DataType.build(to)))
+        applied[:] = ["comparison_cast"]
+
+    for node in list(expr.find_all(*_COMPARISONS)):
+        for num, text in ((node.this, node.expression), (node.expression, node.this)):
+            if not (_is_numeric(num) and _is_text(text)) or isinstance(num, exp.Literal):
+                continue
+            if isinstance(num, exp.Column) and isinstance(text, exp.Column):
+                if isinstance(node, exp.NEQ) and _is_int(num):
+                    cast(num, "TEXT")
+                else:
+                    cast(text, "DOUBLE")
+            elif isinstance(num, exp.Column) and text.is_string:
+                if isinstance(node, (exp.EQ, exp.NEQ)) and not _is_number(text.this):
+                    cast(num, "TEXT")
+            elif isinstance(text, exp.Column) and not isinstance(num, exp.Neg):
+                cast(num, "TEXT")
+            break
+    for node in list(expr.find_all(exp.In)):
+        if _is_int(node.this) and any(v.is_string and not _is_number(v.this) for v in node.expressions):
+            for v in node.expressions:
+                _as_text(v)
+            cast(node.this, "TEXT")
+        query = node.args.get("query")
+        select = query.unnest() if query else None
+        if not isinstance(select, exp.Select) or len(select.expressions) != 1:
+            continue
+        item = select.expressions[0]
+        value = item.this if isinstance(item, exp.Alias) else item
+        if _is_int(node.this) and _is_text(value):
+            cast(node.this, "TEXT")
+        elif _is_text(node.this) and _is_int(value):
+            cast(item, "TEXT")
+    return expr, applied
+
+
 def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> str:
     """SQLite -> DuckDB.
 
@@ -288,19 +421,30 @@ def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> st
 
 
 def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = None,
-                         text_numbers: bool = False) -> tuple[str, list[str]]:
+                         text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
-    fix_text_numbers to the typed and qualified methods."""
+    fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
+    the datasets were published (fix_bare_columns, fix_mixed_comparisons, sqlite_numbers in
+    fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
+    dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
     if schema:
         expr, applied = fix_sqlite_quirks(expr, schema)
+    elif later_fixes and like_to_ilike(expr):  # needs no schema
+        applied.append("like_to_ilike")
+    if later_fixes:
+        expr, more = fix_bare_columns(expr)
+        applied += more
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
         if text_numbers:
-            expr, more = fix_text_numbers(expr)
+            expr, more = fix_text_numbers(expr, sqlite_numbers=later_fixes)
+            applied += more
+        if later_fixes:
+            expr, more = fix_mixed_comparisons(expr)
             applied += more
     return expr.sql("duckdb"), applied
 

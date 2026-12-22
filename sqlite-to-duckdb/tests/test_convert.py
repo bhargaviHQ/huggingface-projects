@@ -35,7 +35,8 @@ def test_double_quoted_string_becomes_a_string():
 def test_bare_column_is_added_to_group_by():
     c = convert("SELECT T2.name ,  count(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id  =  T2.stadium_id "
                 "GROUP BY T1.stadium_id", schema_from_ddl(SPIDER))
-    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name") and names(c) == ["bare_group_by_column"]
+    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name")
+    assert names(c) == ["bare_group_by_column", "comparison_cast"]  # concert.stadium_id is text, stadium's is int
 
 
 def test_number_compared_with_a_text_column_becomes_text():
@@ -66,7 +67,7 @@ def test_qualified_types_columns_without_a_table():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
-                            "number_to_text"}
+                            "number_to_text", "bare_column", "comparison_cast"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -91,3 +92,56 @@ def test_schema_uses_sqlite_affinity():
 def test_schema_accepts_only_create_table(ddl):
     with pytest.raises(ValueError, match="only contain CREATE TABLE"):
         schema_from_ddl(ddl)
+
+
+@pytest.mark.parametrize("schema", [None, {"t": {"a": "VARCHAR"}}])
+def test_not_like_stays_negated(schema):
+    assert convert("SELECT a FROM t WHERE a NOT LIKE '%x%'", schema).sql == "SELECT a FROM t WHERE a NOT ILIKE '%x%'"
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT max(capacity), average FROM stadium",  # Spider dev 16
+     "SELECT MAX(capacity), ARG_MAX_NULL(average, capacity) AS average FROM stadium"),
+    ("SELECT min(a), count(*), b || '!' FROM t", "SELECT MIN(a), COUNT(*), ARG_MIN_NULL(b, a) || '!' FROM t"),
+    ("SELECT count(*), b FROM t", "SELECT COUNT(*), ANY_VALUE(b) AS b FROM t"),
+    ("SELECT min(a), max(a), b FROM t", "SELECT MIN(a), MAX(a), ANY_VALUE(b) AS b FROM t"),
+    ("SELECT count(*) FROM t ORDER BY b LIMIT 1", "SELECT COUNT(*) FROM t LIMIT 1"),
+])
+def test_bare_column_without_group_by(sql, expected):
+    c = convert(sql)
+    assert c.sql == expected and names(c) == ["bare_column"]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT b, COUNT(*) FROM t GROUP BY b",
+    "SELECT b, COUNT(*) OVER () FROM t",
+    "SELECT b FROM t WHERE a = (SELECT MAX(a) FROM t)",
+    "SELECT (SELECT MAX(a) FROM t), b FROM t",
+    "SELECT MAX(a) AS m FROM t ORDER BY MAX(a)",
+])
+def test_columns_that_are_not_bare(sql):
+    assert names(convert(sql)) == []
+
+
+TYPES = {"n": {"i": "BIGINT", "r": "DOUBLE"}, "s": {"t": "VARCHAR", "k": "BIGINT"}}
+
+
+@pytest.mark.parametrize("sql, expected", [
+    ("SELECT n.i FROM n JOIN s ON n.i = s.t", "SELECT n.i FROM n JOIN s ON n.i = TRY_CAST(s.t AS DOUBLE)"),
+    ("SELECT n.i FROM n JOIN s ON n.i <> s.t", "SELECT n.i FROM n JOIN s ON CAST(n.i AS TEXT) <> s.t"),
+    ("SELECT n.i FROM n WHERE n.i NOT IN (SELECT s.t FROM s)",
+     "SELECT n.i FROM n WHERE NOT CAST(n.i AS TEXT) IN (SELECT s.t FROM s)"),
+    ("SELECT s.t FROM s WHERE s.t IN (SELECT n.i AS x FROM n)",
+     "SELECT s.t FROM s WHERE s.t IN (SELECT CAST(n.i AS TEXT) AS x FROM n)"),
+    ("SELECT n.i FROM n WHERE n.i <> 'null'", "SELECT n.i FROM n WHERE CAST(n.i AS TEXT) <> 'null'"),
+    ("SELECT n.i FROM n WHERE n.i IN ('null', 5)", "SELECT n.i FROM n WHERE CAST(n.i AS TEXT) IN ('null', '5')"),
+])
+def test_comparison_casts(sql, expected):
+    c = convert(sql, TYPES)
+    assert c.sql == expected and names(c) == ["comparison_cast"]
+
+
+@pytest.mark.parametrize("sql", ["SELECT n.i FROM n JOIN s ON n.i = s.k", "SELECT n.i FROM n WHERE n.i = '5'",
+                                 "SELECT n.i FROM n WHERE n.i IN (SELECT s.k FROM s)"])
+def test_no_cast_when_the_types_agree(sql):
+    assert names(convert(sql, TYPES)) == []

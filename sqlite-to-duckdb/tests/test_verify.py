@@ -28,6 +28,11 @@ def test_same_rows_after_a_rewrite(db):
     assert sorted(c.sqlite_rows) == sorted(c.duckdb_rows) == [("Ada",), ("Bo",)]
 
 
+def test_not_like_stays_negated(db):
+    c = verify("SELECT name FROM singer WHERE song_name NOT LIKE '%hey%'", *db)
+    assert c.verdict == "same" and sorted(c.duckdb_rows) == [("Cy",), ("Di",)]
+
+
 def test_column_names_are_each_engines_own(db):
     c = verify("SELECT name AS who, count(*) FROM singer WHERE id = 1 GROUP BY name", *db)
     assert c.sqlite_columns == ["who", "count(*)"] and c.duckdb_columns == ["who", "count_star()"]
@@ -122,3 +127,46 @@ def test_first_difference():
     assert first_difference([(1,), (2,)], [(1,)]) == "SQLite returns 2 rows, DuckDB 1"
     assert first_difference([(1, 2)], [(1,)]) == "SQLite returns 2 columns, DuckDB 1"
     assert first_difference([(1,), (2,)], [(1,), (3,)]) == "row 2: SQLite (2,), DuckDB (3,)"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT max(born), name FROM singer",          # the row with the maximum: Di
+    "SELECT min(born), name, count(*) FROM singer",
+    "SELECT count(*), name FROM singer WHERE id = 3 ORDER BY born LIMIT 1",
+])
+def test_bare_columns_take_sqlites_row(db, sql):
+    assert verify(sql, *db).verdict == "same"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT name FROM singer WHERE id NOT IN (SELECT grade FROM singer)",
+    "SELECT a.name FROM singer a JOIN singer b ON a.id = b.grade - 8",
+    "SELECT points FROM score JOIN singer ON points = grade + 1",
+    "SELECT name FROM singer WHERE id != 'null'",
+    "SELECT name FROM singer WHERE grade < (SELECT avg(points) FROM score)",
+])
+def test_text_compared_with_numbers(db, sql):
+    assert verify(sql, *db).verdict == "same"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT avg(born), sum(grade) FROM singer",  # dates count as their year, 'K' as 0
+    "SELECT id, born - grade FROM singer",
+])
+def test_text_is_read_as_the_number_it_starts_with(db, sql):
+    c = verify(sql, *db)
+    assert c.verdict == "same" and "text_to_number" in [r.name for r in c.conversion.rewrites]
+
+
+def test_odd_texts_as_numbers(tmp_path):
+    path = tmp_path / "odd.sqlite"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (id INTEGER, v TEXT)")
+    # not "inf" or "nan": SQLite on the Linux CI runner reads "inf" as infinity, on macOS as 0
+    values = ["1", "2.5", "abc", None, "", " 7x", "1988-05-01", "-3", "+4", ".5", "5.", "1e3", "1e", "1:26.5", "-",
+              "--3", "0x1A", "1_000"]
+    con.executemany("INSERT INTO t VALUES (?, ?)", list(enumerate(values)))
+    con.commit()
+    con.close()
+    c = verify("SELECT id, v + 0 FROM t", path, prepare(path, tmp_path))
+    assert c.verdict == "same", c.detail

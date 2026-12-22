@@ -34,7 +34,7 @@ VERDICT_NAMES = {
 
 # (cause, pattern on the DuckDB error); the first match wins
 CAUSES = [
-    ("Selected column neither grouped nor aggregated (no GROUP BY)", r"must appear in the GROUP BY clause"),
+    ("Column neither grouped nor aggregated", r"must appear in the GROUP BY clause"),
     ("Text compared with a number (IN, JOIN or comparison)", r"Cannot compare values of type|Cannot mix values of type"),
     ("Text that is not a number used as one", r"Conversion Error"),
     ("Text column in AVG, SUM or arithmetic", r"No function matches the given name and argument types '\w+\(VARCHAR\)'"),
@@ -71,6 +71,8 @@ def cause(rec: dict) -> str:
         m = _ROW.match(detail)
         if m and _near_numbers(*m.groups()):
             return "Different rows: floating-point sums differ in the last digits"
+        if "bare_group_by_column" in rec.get("rewrites", []):
+            return "Different rows: column added to GROUP BY (SQLite returns one row per group)"
         if "text_to_number" in rec.get("rewrites", []):
             return "Different rows: text read as a number (SQLite takes leading digits, other text is 0)"
         return "Different rows"
