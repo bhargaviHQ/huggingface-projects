@@ -26,10 +26,11 @@ No model and no GPU: the Space runs on the free CPU tier.
 - [x] Try plain, typed and qualified in turn until one returns SQLite's rows, as the dataset build does; report which one matched
 - [x] SQLite side read-only in defensive mode with untrusted schema off; files checked for SQLite's header and the 50 MB cap; views are not copied, so queries on them fail in DuckDB
 
-## Step 3: known limits, measured
+## Step 3: known limits, measured (done)
 
-- [ ] Run the converter on every Spider and BIRD query and count outcomes by reason; README table generated from that run, never typed by hand
-- [ ] List the SQLite features it does not convert, each with an example (to be found in step 3's failures, not guessed)
+- [x] Run the converter on every Spider and BIRD query and count outcomes by reason; README table generated from that run, never typed by hand
+- [x] List the SQLite features it does not convert, each with an example (README, What it gets wrong)
+- [ ] Fix the most common causes in text2sql's conversion: bare columns without GROUP BY, text compared with a number, SQLite's reading of text as a number
 
 ## Step 4: the Space
 
