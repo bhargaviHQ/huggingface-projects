@@ -12,7 +12,7 @@ def rec(set_name, verdict, detail="", sql="SELECT 1"):
 
 @pytest.mark.parametrize("detail, expected", [
     ('Binder Error: column "average" must appear in the GROUP BY clause or must be part of an aggregate function.',
-     "Selected column neither grouped nor aggregated (no GROUP BY)"),
+     "Column neither grouped nor aggregated"),
     ("Binder Error: Cannot compare values of type BIGINT and VARCHAR in IN/ANY/ALL clause",
      "Text compared with a number (IN, JOIN or comparison)"),
     ("Conversion Error: Could not convert string 'K' to INT64", "Text that is not a number used as one"),
@@ -33,6 +33,11 @@ def test_cause_from_the_error(detail, expected):
 ])
 def test_kinds_of_different_rows(detail, expected):
     assert report.cause(rec("bird_dev", "different", detail)) == expected
+
+
+def test_column_added_to_group_by():
+    r = rec("spider_dev", "different", "SQLite returns 233 rows, DuckDB 984") | {"rewrites": ["bare_group_by_column"]}
+    assert report.cause(r).startswith("Different rows: column added to GROUP BY")
 
 
 def test_text_read_as_a_number():
