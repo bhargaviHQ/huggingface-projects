@@ -284,12 +284,30 @@ def _as_text(node: exp.Expression) -> bool:
     return False
 
 
-def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+# the number at the start of a text, as SQLite reads it: '1988-05-01' is 1988, ' 2.5kg' is 2.5
+_LEADING_NUMBER = r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+
+
+def _sqlite_number(node: exp.Expression) -> exp.Expression:
+    """The number SQLite reads from a text: its leading number, 0 if it has none, NULL for NULL.
+    The parts of a date from strftime are always numbers, so TRY_CAST is enough for them."""
+    double = exp.DataType.build("DOUBLE")
+    if isinstance(node, exp.TimeToStr):
+        return exp.TryCast(this=node.copy(), to=double)
+    number = exp.func("REGEXP_EXTRACT", node.copy(), exp.Literal.string(_LEADING_NUMBER), exp.Literal.number(1),
+                      dialect="duckdb")
+    number = exp.func("COALESCE", exp.TryCast(this=number, to=double), exp.Literal.number(0))
+    return exp.Case().when(exp.Not(this=exp.Is(this=node.copy(), expression=exp.Null())), number)
+
+
+def fix_text_numbers(expr: exp.Expression, sqlite_numbers: bool = False) -> tuple[exp.Expression, list[str]]:
     """SQLite converts between text and numbers where DuckDB raises an error. Needs an expression
     annotated with column types (the typed and qualified transpile methods).
 
     - text_to_number: arithmetic, AVG or SUM on text, such as strftime('%Y', a) - strftime('%Y', b)
-      for an age. SQLite reads the text as a number; here it becomes TRY_CAST(... AS DOUBLE).
+      for an age. SQLite reads the text as a number; here it becomes TRY_CAST(... AS DOUBLE), which
+      is NULL for text that is not a number. With sqlite_numbers it becomes the number SQLite
+      reads (_sqlite_number): the leading digits, or 0.
     - number_to_text: a text column compared with a number, as in `Low Grade` = 9. SQLite gives the
       number the column's text affinity and compares text; here the number becomes a string.
     Where SQLite would answer differently (text that is not a number, numbers stored in a column
@@ -304,6 +322,8 @@ def fix_text_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     def to_number(node: exp.Expression) -> None:
         if node.is_string and _is_number(node.this):  # '1999' - year: write the number itself
             node.replace(exp.Literal.number(node.this.strip()))
+        elif sqlite_numbers:
+            node.replace(_sqlite_number(node))
         else:
             node.replace(exp.TryCast(this=node.copy(), to=exp.DataType.build("DOUBLE")))
         note("text_to_number")
@@ -404,8 +424,9 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_bare_columns, fix_mixed_comparisons, and ILIKE without a schema); off by default, so that a rebuild
-    gives the same dataset."""
+    the datasets were published (fix_bare_columns, fix_mixed_comparisons, sqlite_numbers in
+    fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
+    dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
     if schema:
@@ -420,7 +441,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     if method in ("typed", "qualified"):
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
         if text_numbers:
-            expr, more = fix_text_numbers(expr)
+            expr, more = fix_text_numbers(expr, sqlite_numbers=later_fixes)
             applied += more
         if later_fixes:
             expr, more = fix_mixed_comparisons(expr)

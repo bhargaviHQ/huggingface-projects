@@ -33,8 +33,9 @@ REASONS = {
                    "min() it takes the column from that row, so the column becomes ARG_MAX_NULL or ARG_MIN_NULL; "
                    "otherwise it takes any row, so it becomes ANY_VALUE, which may pick another one. An ORDER BY on "
                    "the single row is dropped.",
-    "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG (for example strftime('%Y', ...) "
-                      "minus a year); DuckDB raises an error, so the text is cast with TRY_CAST(... AS DOUBLE).",
+    "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG: the number it starts with, or 0 "
+                      "('1988-05-01' is 1988, 'NA' is 0). DuckDB raises an error, so that is written out; parts "
+                      "of a date from strftime are always numbers and only get TRY_CAST(... AS DOUBLE).",
     "comparison_cast": "SQLite compares text with a number by reading the text as a number when all of it is one, and "
                        "otherwise as not equal; DuckDB raises an error or fails on the first text that is not a "
                        "number, so one side gets a cast.",

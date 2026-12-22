@@ -147,3 +147,25 @@ def test_bare_columns_take_sqlites_row(db, sql):
 ])
 def test_text_compared_with_numbers(db, sql):
     assert verify(sql, *db).verdict == "same"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT avg(born), sum(grade) FROM singer",  # dates count as their year, 'K' as 0
+    "SELECT id, born - grade FROM singer",
+])
+def test_text_is_read_as_the_number_it_starts_with(db, sql):
+    c = verify(sql, *db)
+    assert c.verdict == "same" and "text_to_number" in [r.name for r in c.conversion.rewrites]
+
+
+def test_odd_texts_as_numbers(tmp_path):
+    path = tmp_path / "odd.sqlite"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE t (id INTEGER, v TEXT)")
+    values = ["1", "2.5", "abc", None, "", " 7x", "1988-05-01", "-3", "+4", ".5", "5.", "1e3", "1e", "1:26.5", "-",
+              "--3", "0x1A", "inf", "nan", "1_000"]
+    con.executemany("INSERT INTO t VALUES (?, ?)", list(enumerate(values)))
+    con.commit()
+    con.close()
+    c = verify("SELECT id, v + 0 FROM t", path, prepare(path, tmp_path))
+    assert c.verdict == "same", c.detail
