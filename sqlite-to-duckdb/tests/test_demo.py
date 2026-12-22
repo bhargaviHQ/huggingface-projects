@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from sqlite_to_duckdb import demo
@@ -5,12 +7,12 @@ from sqlite_to_duckdb import demo
 
 @pytest.fixture
 def db(tmp_path):
-    return demo.example_db(tmp_path / "example.sqlite")
+    return demo.open_database(demo.example_db(tmp_path / "example.sqlite"), tmp_path)
 
 
 @pytest.mark.parametrize("label, sql", demo.EXAMPLES)
 def test_examples_show_what_their_label_says(db, label, sql):
-    a = demo.answer(sql, db_file=db)
+    a = demo.answer(sql, db=db)
     assert not a.error and a.duckdb_sql
     expected = {"LIKE ignores case in SQLite": ("same", "like_to_ilike"),
                 "Double quotes around a string": ("same", "double_quoted_string"),
@@ -25,21 +27,13 @@ def test_examples_show_what_their_label_says(db, label, sql):
 def test_examples_convert_with_the_schema_alone():
     for _, sql in demo.EXAMPLES:
         a = demo.answer(sql, demo.EXAMPLE_SCHEMA)
-        assert not a.error and a.verdict == "" and "Upload the SQLite database" in demo.markdown(a)
+        assert not a.error and a.duckdb_sql and a.verdict == ""
 
 
-def test_the_uploaded_copy_is_removed(db, tmp_path, monkeypatch):
-    made = []
-    real = demo.tempfile.TemporaryDirectory
-
-    def tracked(*args, **kwargs):
-        t = real(*args, **kwargs)
-        made.append(t.name)
-        return t
-
-    monkeypatch.setattr(demo.tempfile, "TemporaryDirectory", tracked)
-    demo.answer("SELECT name FROM singer", db_file=db)
-    assert made and not any(__import__("os").path.exists(p) for p in made)
+def test_one_database_answers_several_queries(db):
+    for _ in range(2):
+        a = demo.answer("SELECT name FROM singer WHERE id = 1", db=db)
+        assert a.verdict == "same" and a.duckdb_rows == [("Ada",)]
 
 
 @pytest.mark.parametrize("sql, schema, message", [
@@ -49,20 +43,27 @@ def test_the_uploaded_copy_is_removed(db, tmp_path, monkeypatch):
 ])
 def test_errors_are_messages(sql, schema, message):
     a = demo.answer(sql, schema)
-    assert message in a.error and demo.markdown(a).startswith("**Error:**")
+    assert message in a.error
 
 
 def test_a_file_that_is_not_sqlite(tmp_path):
     bad = tmp_path / "x.db"
     bad.write_text("hello")
-    assert "not a SQLite" in demo.answer("SELECT 1", db_file=bad).error
+    with pytest.raises(demo.BadDatabase, match="not a SQLite"):
+        demo.open_database(bad, tmp_path)
 
 
 def test_a_query_failing_in_sqlite_still_shows_a_conversion(db):
-    a = demo.answer("SELECT nope FROM singer", db_file=db)
+    a = demo.answer("SELECT nope FROM singer", db=db)
     assert a.verdict == "sqlite_error" and a.duckdb_sql == "SELECT nope FROM singer"
 
 
-def test_markdown_lists_reasons_and_the_verdict(db):
-    text = demo.markdown(demo.answer(demo.EXAMPLES[0][1], db_file=db))
-    assert text.startswith("**Both return the same rows.**") and "`like_to_ilike`" in text
+def test_json_for_the_page(db):
+    d = json.loads(demo.to_json(demo.answer(demo.EXAMPLES[0][1], db=db)))
+    assert d["verdict"] == "same" and d["rewrites"][0][0] == "like_to_ilike"
+    assert sorted(d["sqlite_rows"]) == sorted(d["duckdb_rows"]) == [["Ada"], ["Bo"]]
+
+
+def test_json_keeps_values_javascript_would_change():
+    a = demo.Answer(sqlite_rows=[(2**60, 1.5, None, b"x", float("inf"), 7)])
+    assert json.loads(demo.to_json(a))["sqlite_rows"] == [[str(2**60), 1.5, None, "b'x'", "inf", 7]]
