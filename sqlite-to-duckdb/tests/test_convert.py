@@ -1,0 +1,85 @@
+"""Real queries from Spider (dev) and BIRD (dev) that needed each rewrite in the dataset builds."""
+
+import pytest
+
+from sqlite_to_duckdb.convert import REASONS, NotAQuery, affinity, check_query, convert, schema_from_ddl
+
+SPIDER = """
+CREATE TABLE stadium (Stadium_ID int, Location text, Name text, Capacity int);
+CREATE TABLE concert (concert_ID int, concert_Name text, Stadium_ID text, Year text);
+CREATE TABLE singer (Singer_ID int, Name text, Country text, Song_Name text);
+CREATE TABLE airlines (uid INTEGER PRIMARY KEY, Airline TEXT, Abbreviation TEXT, Country TEXT);
+"""
+BIRD = """
+CREATE TABLE frpm (CDSCode TEXT, "School Name" TEXT, "Low Grade" TEXT, "High Grade" TEXT);
+CREATE TABLE schools (CDSCode TEXT, County TEXT);
+CREATE TABLE drivers (driverId INTEGER, forename TEXT, surname TEXT, dob DATE, nationality TEXT);
+"""
+
+
+def names(c):
+    return [r.name for r in c.rewrites]
+
+
+def test_like_needs_no_schema():
+    c = convert("SELECT name ,  country FROM singer WHERE song_name LIKE '%Hey%'")
+    assert c.sql == "SELECT name, country FROM singer WHERE song_name ILIKE '%Hey%'"
+    assert names(c) == ["like_to_ilike"] and c.method == "plain"
+
+
+def test_double_quoted_string_becomes_a_string():
+    c = convert('SELECT Country FROM AIRLINES WHERE Airline  =  "JetBlue Airways"', schema_from_ddl(SPIDER))
+    assert "Airline = 'JetBlue Airways'" in c.sql and names(c) == ["double_quoted_string"]
+
+
+def test_bare_column_is_added_to_group_by():
+    c = convert("SELECT T2.name ,  count(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id  =  T2.stadium_id "
+                "GROUP BY T1.stadium_id", schema_from_ddl(SPIDER))
+    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name") and names(c) == ["bare_group_by_column"]
+
+
+def test_number_compared_with_a_text_column_becomes_text():
+    c = convert("SELECT COUNT(T1.`School Name`) FROM frpm AS T1 INNER JOIN schools AS T2 ON T1.CDSCode = T2.CDSCode "
+                "WHERE T2.County = 'Amador' AND T1.`Low Grade` = 9 AND T1.`High Grade` = 12", schema_from_ddl(BIRD))
+    assert """T1."Low Grade" = '9'""" in c.sql and """T1."High Grade" = '12'""" in c.sql
+    assert names(c) == ["number_to_text"]
+
+
+def test_text_in_arithmetic_becomes_a_number():
+    c = convert("SELECT STRFTIME('%Y', CURRENT_TIMESTAMP) - STRFTIME('%Y', dob), forename , surname FROM drivers "
+                "WHERE nationality = 'Japanese' ORDER BY dob DESC LIMIT 1", schema_from_ddl(BIRD))
+    assert c.sql.count("TRY_CAST(") == 2 and names(c) == ["text_to_number"]
+
+
+def test_without_rewrites_the_query_is_only_reformatted():
+    c = convert("SELECT count(*) FROM singer", schema_from_ddl(SPIDER))
+    assert c.sql == "SELECT COUNT(*) FROM singer" and c.rewrites == [] and c.method == "typed"
+
+
+def test_every_rewrite_has_a_reason():
+    assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
+                            "number_to_text"}
+
+
+@pytest.mark.parametrize("sql, message", [
+    ("DELETE FROM singer", "only SELECT"),
+    ("SELECT 1; SELECT 2", "one statement"),
+    ("SELEC name FROM", "cannot parse"),
+])
+def test_only_one_select_is_converted(sql, message):
+    with pytest.raises(NotAQuery, match=message):
+        check_query(sql)
+
+
+def test_schema_uses_sqlite_affinity():
+    s = schema_from_ddl(BIRD + "CREATE TABLE t (a VARCHAR(10), b FLOAT, c, d DECIMAL(5,2), e BIGINT);")
+    assert s["frpm"]["Low Grade"] == "TEXT" and s["drivers"]["dob"] == "NUMERIC"
+    assert s["t"] == {"a": "TEXT", "b": "REAL", "c": "BLOB", "d": "NUMERIC", "e": "INTEGER"}
+    assert affinity("CHARINT") == "INTEGER"  # INT is checked first, as in SQLite
+
+
+@pytest.mark.parametrize("ddl", ["CREATE TABLE t (a); DROP TABLE t;", "INSERT INTO t VALUES (1)",
+                                 "CREATE TABLE t (a); CREATE VIEW v AS SELECT 1;"])
+def test_schema_accepts_only_create_table(ddl):
+    with pytest.raises(ValueError, match="only contain CREATE TABLE"):
+        schema_from_ddl(ddl)

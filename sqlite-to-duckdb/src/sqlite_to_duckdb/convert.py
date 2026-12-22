@@ -1,0 +1,119 @@
+"""SQLite query -> DuckDB query, with the reason for every rewrite.
+
+The conversion is the one that built Spider-DuckDB and BIRD-DuckDB (text2sql.spider): sqlglot's
+transpile, plus rewrites for SQLite behaviour that DuckDB does not share. Without a schema only the
+syntax is converted and LIKE becomes ILIKE. With a schema (column names and types) the rewrites that
+need to know the columns are applied too, and expressions are typed, so that, for example,
+SQLite's text-to-number conversions are written out.
+
+    from sqlite_to_duckdb.convert import convert, schema_from_ddl
+    c = convert("SELECT name FROM singer WHERE song_name LIKE '%Hey%'")
+    c.sql        # SELECT name FROM singer WHERE song_name ILIKE '%Hey%'
+    c.rewrites   # [Rewrite(name='like_to_ilike', reason='...')]
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+
+import sqlglot
+from sqlglot import exp
+from text2sql.spider import transpile_with_fixes
+
+# why each rewrite is needed; the names are the ones text2sql.spider records
+REASONS = {
+    "like_to_ilike": "SQLite's LIKE ignores the case of ASCII letters and DuckDB's does not, so LIKE becomes ILIKE.",
+    "double_quoted_string": 'SQLite reads "text" as a string when no column has that name; DuckDB always reads it '
+                            "as a column name, so it becomes 'text'.",
+    "bare_group_by_column": "SQLite allows selecting a column that is neither grouped nor aggregated and picks a "
+                            "value from the group; DuckDB does not, so the column is added to GROUP BY. That can "
+                            "change the rows: check with the database.",
+    "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG (for example strftime('%Y', ...) "
+                      "minus a year); DuckDB raises an error, so the text is cast with TRY_CAST(... AS DOUBLE).",
+    "number_to_text": "SQLite compares a text column with a number as text; DuckDB tries to convert the column to "
+                      "a number, so the number is written as a string.",
+}
+
+
+class NotAQuery(ValueError):
+    """The input is not exactly one SELECT statement."""
+
+
+@dataclass
+class Rewrite:
+    name: str
+    reason: str
+
+
+@dataclass
+class Conversion:
+    sql: str
+    method: str                      # plain (syntax only) or typed (with a schema)
+    rewrites: list[Rewrite] = field(default_factory=list)
+
+
+def check_query(sql: str) -> exp.Expression:
+    """The parsed query; NotAQuery unless it is exactly one SELECT (UNION, WITH and so on included)."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, read="sqlite") if s is not None]
+    except sqlglot.errors.ParseError as e:
+        raise NotAQuery(f"cannot parse the query: {str(e).splitlines()[0]}") from e
+    if len(statements) != 1:
+        raise NotAQuery(f"expected one statement, got {len(statements)}")
+    if not isinstance(statements[0], exp.Query):
+        raise NotAQuery(f"only SELECT queries are converted, not {statements[0].key.upper()}")
+    return statements[0]
+
+
+def affinity(declared: str) -> str:
+    """SQLite's type affinity of a declared column type (section 3.1 of the SQLite datatype docs)."""
+    t = declared.upper()
+    if "INT" in t:
+        return "INTEGER"
+    if any(s in t for s in ("CHAR", "CLOB", "TEXT")):
+        return "TEXT"
+    if not t or "BLOB" in t:
+        return "BLOB"
+    if any(s in t for s in ("REAL", "FLOA", "DOUB")):
+        return "REAL"
+    return "NUMERIC"
+
+
+def schema_from_ddl(ddl: str) -> dict[str, dict[str, str]]:
+    """{table: {column: affinity}} from CREATE TABLE statements, read by SQLite itself in an empty
+    in-memory database. Anything other than CREATE TABLE is refused before SQLite sees it."""
+    try:
+        statements = [s for s in sqlglot.parse(ddl, read="sqlite") if s is not None]
+    except sqlglot.errors.ParseError as e:
+        raise ValueError(f"cannot parse the schema: {str(e).splitlines()[0]}") from e
+    for s in statements:
+        if not (isinstance(s, exp.Create) and s.kind == "TABLE"):
+            raise ValueError("the schema may only contain CREATE TABLE statements")
+    con = sqlite3.connect(":memory:")
+    try:
+        con.executescript(ddl)
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        return {t: {r[1]: affinity(r[2]) for r in con.execute("SELECT * FROM pragma_table_info(?)", (t,))}
+                for t in tables}
+    except sqlite3.Error as e:
+        raise ValueError(f"SQLite rejected the schema: {e}") from e
+    finally:
+        con.close()
+
+
+def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: str | None = None) -> Conversion:
+    """Convert one SQLite SELECT. method: plain or typed; by default typed when a schema is given."""
+    check_query(sql)
+    method = method or ("typed" if schema else "plain")
+    if method not in ("plain", "typed"):
+        raise ValueError(f"unknown method {method!r}")
+    out, applied = transpile_with_fixes(sql, method, schema or None, text_numbers=bool(schema))
+    if not schema and "like_to_ilike" not in applied:
+        # fix_sqlite_quirks runs only with a schema; LIKE needs none
+        expr = sqlglot.parse_one(sql, read="sqlite")
+        if expr.find(exp.Like):
+            for like in list(expr.find_all(exp.Like)):
+                like.replace(exp.ILike(this=like.this, expression=like.expression))
+            out, applied = expr.sql("duckdb"), ["like_to_ilike", *applied]
+    return Conversion(out, method, [Rewrite(n, REASONS[n]) for n in applied])
