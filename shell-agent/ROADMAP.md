@@ -22,8 +22,8 @@ So neither a terminal benchmark nor scoring safety by effects is new. A short se
 ## Stage 0: check the ground (about 5 commits)
 
 - [ ] Read SABER's task format and scoring; write down what this project does differently, or change the question
-- [ ] Run a container under colima with the limits above, and test that each limit holds (network, memory, fork bomb, timeout)
-- [ ] Measure the time for one attempt: start, run, compare, remove
+- [x] Run a container under colima with the limits above, and test that each limit holds (network, memory, fork bomb, timeout)
+- [x] Measure the time for one attempt: start, run, compare, remove. 0.44 s at the median, see the [README](README.md#time-for-one-attempt)
 - [ ] On Kaggle, without a GPU: which sandbox works
 
 Go on if one attempt takes under 2 seconds and Kaggle has some working sandbox. If Kaggle has none, training needs another place to run; decide before stage 2.

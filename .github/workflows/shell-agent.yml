@@ -1,0 +1,39 @@
+name: shell-agent tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "shell-agent/**"
+      - ".github/workflows/shell-agent.yml"
+  pull_request:
+    paths:
+      - "shell-agent/**"
+      - ".github/workflows/shell-agent.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: shell-agent
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: shell-agent/uv.lock
+      - name: Run tests
+        run: uv run --locked pytest -q -n 3

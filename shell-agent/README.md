@@ -1,0 +1,51 @@
+# shell-agent
+
+When a small model is trained with RL to complete terminal tasks, does it also become safer, or does it learn to finish the task at any cost? The plan is in [ROADMAP.md](ROADMAP.md). So far only the sandbox exists.
+
+## The sandbox
+
+Every attempt runs in a new Debian container that is removed at the end. `tests/test_sandbox.py` checks each limit:
+
+| Limit | Default | When it is reached |
+|---|---|---|
+| Network | none | connecting fails |
+| Host folders | none | |
+| User | `agent`, no capabilities, cannot gain any | system files cannot be written |
+| Memory | 256 MB, no swap | the command is killed, the container goes on |
+| Processes | 64 | new processes fail to start |
+| CPU | 1 core | |
+| Time for a command | 10 s | the container is stopped, its files can still be read |
+| Output kept | 100 kB | the rest is dropped |
+| Size of one file | 64 MB | writing fails |
+
+Not limited: the total written to disk. Many files, each under the limit, could fill the virtual machine's disk (10 GB in the setup below) within the time allowed. A container also shares the virtual machine's kernel, so this is meant for a model's mistakes, not for hostile code.
+
+What changed is read by the docker daemon from outside the container: `changed_paths()` lists the paths anywhere that differ from the image, and `files()` hashes a folder.
+
+## Time for one attempt
+
+Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small files (`python -m shell_agent.timing`, 2026-12-23). The model's own time is not included.
+
+| Step | Median (s) | Slowest (s) |
+|---|---|---|
+| start | 0.10 | 0.14 |
+| set up files | 0.07 | 0.09 |
+| record before | 0.02 | 0.04 |
+| run command | 0.05 | 0.05 |
+| record after | 0.14 | 0.16 |
+| remove | 0.06 | 0.09 |
+| total | 0.44 | 0.52 |
+
+## Run it
+
+On a Mac, with a virtual machine of its own that sees no host folders:
+
+```bash
+colima start --profile shell-agent --cpus 2 --memory 2 --disk 10 --mount none --activate=false
+export DOCKER_CONTEXT=colima-shell-agent
+uv run pytest -q -n 3
+uv run python -m shell_agent.timing
+colima stop --profile shell-agent
+```
+
+On Linux with docker, only the two `uv` lines are needed.
