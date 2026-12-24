@@ -32,11 +32,35 @@ def test_double_quoted_string_becomes_a_string():
     assert "Airline = 'JetBlue Airways'" in c.sql and names(c) == ["double_quoted_string"]
 
 
-def test_bare_column_is_added_to_group_by():
+def test_grouped_column_takes_a_row_of_the_group():
     c = convert("SELECT T2.name ,  count(*) FROM concert AS T1 JOIN stadium AS T2 ON T1.stadium_id  =  T2.stadium_id "
                 "GROUP BY T1.stadium_id", schema_from_ddl(SPIDER))
-    assert c.sql.endswith("GROUP BY T1.stadium_id, T2.name")
-    assert names(c) == ["bare_group_by_column", "comparison_cast"]  # concert.stadium_id is text, stadium's is int
+    assert c.sql.startswith("SELECT FIRST(T2.name) AS name, ") and c.sql.endswith("GROUP BY T1.stadium_id")
+    assert names(c) == ["grouped_column", "comparison_cast"]  # concert.stadium_id is text, stadium's is int
+
+
+@pytest.mark.parametrize("sql, expected", [
+    # one min or max: the column comes from that row
+    ("SELECT name, maker, max(price) FROM p GROUP BY maker",
+     "SELECT ARG_MAX_NULL(name, price) AS name, maker, MAX(price) FROM p GROUP BY maker"),
+    # both: no single row to take it from
+    ("SELECT name, min(price), max(price) FROM p GROUP BY maker",
+     "SELECT FIRST(name) AS name, MIN(price), MAX(price) FROM p GROUP BY maker"),
+    # the extreme may be in ORDER BY, and a column there needs the same
+    ("SELECT name FROM p GROUP BY maker ORDER BY max(price)",
+     "SELECT ARG_MAX_NULL(name, price) AS name FROM p GROUP BY maker ORDER BY MAX(price) NULLS FIRST"),
+    ("SELECT maker FROM p GROUP BY maker HAVING price > 5",
+     "SELECT maker FROM p GROUP BY maker HAVING FIRST(price) > 5"),
+    # grouped, under another spelling, by position or by alias: unchanged
+    ("SELECT p.maker, count(*) FROM p GROUP BY maker", "SELECT p.maker, COUNT(*) FROM p GROUP BY maker"),
+    ("SELECT maker, count(*) FROM p GROUP BY 1", "SELECT maker, COUNT(*) FROM p GROUP BY 1"),
+    ("SELECT price + 10 AS band, count(*) FROM p GROUP BY band", "SELECT price + 10 AS band, COUNT(*) FROM p GROUP BY band"),
+    # a column of the outer query has one value in the subquery
+    ("SELECT id FROM q WHERE q.id IN (SELECT q.id FROM p GROUP BY p.maker)",
+     "SELECT id FROM q WHERE q.id IN (SELECT q.id FROM p GROUP BY p.maker)"),
+])
+def test_grouped_column(sql, expected):
+    assert convert(sql).sql == expected
 
 
 def test_number_compared_with_a_text_column_becomes_text():
@@ -66,7 +90,7 @@ def test_qualified_types_columns_without_a_table():
 
 
 def test_every_rewrite_has_a_reason():
-    assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "bare_group_by_column", "text_to_number",
+    assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "text_to_number",
                             "number_to_text", "bare_column", "comparison_cast"}
 
 

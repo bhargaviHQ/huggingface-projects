@@ -35,9 +35,9 @@ def test_kinds_of_different_rows(detail, expected):
     assert report.cause(rec("bird_dev", "different", detail)) == expected
 
 
-def test_column_added_to_group_by():
-    r = rec("spider_dev", "different", "SQLite returns 233 rows, DuckDB 984") | {"rewrites": ["bare_group_by_column"]}
-    assert report.cause(r).startswith("Different rows: column added to GROUP BY")
+def test_another_row_of_the_group():
+    r = rec("spider_dev", "different", "SQLite returns 233 rows, DuckDB 984") | {"rewrites": ["grouped_column"]}
+    assert report.cause(r).startswith("Different rows: another row of the group")
 
 
 def test_text_read_as_a_number():

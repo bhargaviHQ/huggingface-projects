@@ -17,7 +17,7 @@ def test_examples_show_what_their_label_says(db, label, sql):
     expected = {"LIKE ignores case in SQLite": ("same", "like_to_ilike"),
                 "Double quotes around a string": ("same", "double_quoted_string"),
                 "Text column compared with a number": ("same", "number_to_text"),
-                "Column neither grouped nor aggregated": ("same", "bare_group_by_column"),
+                "Column neither grouped nor aggregated": ("same", "grouped_column"),
                 "LIMIT through tied rows": ("tie", None)}[label]
     assert a.verdict == expected[0], a.detail
     if expected[1]:

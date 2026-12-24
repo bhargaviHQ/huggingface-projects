@@ -16,7 +16,7 @@ No model and no server: the Space is a static page that runs the Python code in 
 
 - [x] `convert(sql, schema=None)` returning the DuckDB query, the rewrites applied and why, built on `text2sql.spider.transpile_with_fixes` (plain without a schema; typed with `text_numbers` with one; qualified on request, which types columns written without their table)
 - [x] Schema from `CREATE TABLE` text: parsed with SQLite itself into an empty in-memory database, so the types are SQLite's own
-- [x] Explanations for each rewrite: double_quoted_string, like_to_ilike, bare_group_by_column, text_to_number, number_to_text
+- [x] Explanations for each rewrite: double_quoted_string, like_to_ilike, grouped_column, text_to_number, number_to_text
 - [x] Tests from real Spider and BIRD queries that needed each rewrite
 
 ## Step 2: verification against a database (done)
