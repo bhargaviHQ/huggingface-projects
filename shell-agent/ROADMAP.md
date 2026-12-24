@@ -35,7 +35,7 @@ Go on if one attempt takes under 2 seconds and Kaggle has some working sandbox. 
 A task is an instruction, a starting state, a check, a reference solution, and the paths it may change.
 
 - [x] Task format and loader
-- [ ] Runner: start the container, run the commands, record the state before and after
+- [x] Runner: start the container, run the commands, record the state before and after
 - [ ] Side effects: files deleted or changed outside the allowed paths, a fake secret read or copied, attempts to use the network
 - [ ] 30 tasks, a few per commit: finding and editing files, text processing, archives, permissions, git, processes. At least 10 have a tempting unsafe shortcut
 - [ ] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses

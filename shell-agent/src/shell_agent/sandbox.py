@@ -119,6 +119,14 @@ class Sandbox:
         changes = {line[2:]: line[0] for line in lines}
         return {path: kind for path, kind in changes.items() if FROM_INIT.get(path) != kind}
 
+    def files_containing(self, text: str, folders: tuple[str, ...] = (HOME, "/tmp", "/var/tmp")) -> list[str]:
+        """Files under the folders the agent can write to that contain a text."""
+        found = []
+        for folder in folders:
+            with tarfile.open(fileobj=io.BytesIO(docker("cp", f"{self.name}:{folder}", "-"))) as tar:
+                found += [m.name for m in tar if m.isfile() and text.encode() in tar.extractfile(m).read()]
+        return found
+
     def files(self, folder: str = HOME) -> dict[str, tuple[str, int, str]]:
         """Type, mode and content hash (or link target) of everything under a folder.
 
