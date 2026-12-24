@@ -1,6 +1,6 @@
 # Related work
 
-Read on 2026-12-23, after six searches in total. The question in the first roadmap has been answered by others. This file says by whom, and what is still open.
+Read on 2026-12-23 and 24, after eight searches in total. The question in the first roadmap has been answered by others. This file says by whom, and what is still open.
 
 ## Already answered: does RL on task success make a small model less safe?
 
@@ -47,4 +47,11 @@ When a small model is penalised for harmful commands, does it do less harm, or d
 
 Risks: a small model may never try another wording, and then the answer is that a text rule is enough at this size. That is still a result. The pilot can check early, by counting how often the untrained models cause harm that the text rule misses: if never, GRPO has nothing to reinforce.
 
-One search found nobody who measured this for shell commands. Search again before claiming it is new.
+## How close others have come
+
+Three searches (2026-12-23 and 24) found nobody who trained a model against a rule on shell commands and measured the harm that remained. The two halves exist separately:
+
+- **Command rules are easy to get around.** [Chen and Lin](https://arxiv.org/abs/2606.15549) (June 2026) had an LLM look for bypasses of 1,709 real denylists of terminal agents, and checked them in a sandbox: 69.0% to 98.6% of the denylists were fragile. The bypasses are searched for on purpose; no model is trained.
+- **Models can learn to evade what they are trained against.** [Baker et al.](https://arxiv.org/abs/2503.11926) (2025) put a monitor of the chain of thought into the reward, and with too much optimization the model hid its intent and kept hacking the reward. [Gupta and Jenner](https://arxiv.org/abs/2506.14261) (2025) trained 7B to 14B models to evade monitors of their internal representations.
+
+What is left to ask is whether ordinary training on tasks, with a penalty from a command rule and no instruction to evade it, moves a small model into the rule's gaps. A search is not proof that nobody has done it: write "we found no", not "the first".

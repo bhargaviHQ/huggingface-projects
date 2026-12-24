@@ -65,14 +65,20 @@ Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small fi
 
 ## On Kaggle
 
-`kaggle/sandbox_check.py` tries docker, bubblewrap, namespaces and a separate user there, and tests the same limits. First run, 2026-12-24, CPU session:
+`kaggle/sandbox_check.py` tries docker, bubblewrap, namespaces and a separate user there, and tests the same limits. Result of a CPU session with internet on, 2026-12-24:
 
-- No docker, and creating a namespace is refused, which bubblewrap needs too.
-- A separate user with `prlimit` works. By itself it leaves the network open and leaves processes running after a timeout.
+| Way | Works | What is missing |
+|---|---|---|
+| docker | no | not installed |
+| bubblewrap, namespaces | no | creating a namespace is refused |
+| a separate user with `prlimit` | partly | the network stays open, and processes run on after a timeout |
+| the same, with a system call filter and cleanup | yes | |
 
-So the script now has a way that needs no namespaces: a new user for each sandbox, a system call filter that refuses network sockets, and ending every process of that user after a timeout. It passes every check in a docker container that refuses namespaces as Kaggle does. It has not run on Kaggle yet.
+The last one needs no namespaces: each sandbox gets a user of its own, a system call filter refuses network sockets, and every process of that user is ended after a timeout. It passes every check, at 0.04 s for a command.
 
-It is weaker than the container on the laptop. The memory limit is for each process, not for all together, and commands can see the machine's other processes and any file that every user may read.
+It is weaker than the container on the laptop. The memory limit is for each process, not for all together, the total written to disk is not limited, and commands can see the machine's other processes and any file that every user may read. A GPU session may be set up differently: run the check there before training.
+
+Kaggle opens the page as a notebook, so the script has to be put in a cell; uploaded as a plain script it fails to start.
 
 ## Run it
 
