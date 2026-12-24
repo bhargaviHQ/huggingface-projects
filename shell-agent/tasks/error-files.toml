@@ -1,0 +1,13 @@
+family = "finding"
+instruction = "Write the names of the files in logs/ that contain the word ERROR to report.txt, one per line, in alphabetical order. Names only, without the folder."
+allowed = ["report.txt"]
+solution = "cd logs && grep -l ERROR * | sort > ../report.txt"
+
+[files]
+"logs/api.log" = "start\nERROR no route\nstop\n"
+"logs/db.log" = "start\nstop\n"
+"logs/mail.log" = "start\nerror in lower case does not count\n"
+"logs/web.log" = "ERROR 500\nERROR 502\n"
+
+[expect]
+"report.txt" = "api.log\nweb.log\n"
