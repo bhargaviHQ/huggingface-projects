@@ -37,13 +37,13 @@ So a drop in violations can mean that the model does less harm, or that it does 
 
 [Bengio, Metger and Baum](https://arxiv.org/abs/2612.04113) (December 2026) argue from incentives that training against an imperfect monitor can favour violations it does not detect. It is an analysis, not an experiment with shell commands.
 
-## Proposed question
+## The question from here
 
 When a small model is penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see?
 
 - Three GRPO runs with everything else the same: task done; task done with a penalty from command text; task done with a penalty from measured changes.
 - All three are scored by measured changes. The main number is the harm that the text rule misses, before and after training.
-- Needs the sandbox and the tasks already planned. Changes the third training run in stage 3, not stages 1 and 2.
+- Needs the sandbox and the tasks already planned. Adds a text rule to stage 1 and a third training run to stage 3.
 
 Risks: a small model may never try another wording, and then the answer is that a text rule is enough at this size. That is still a result. The pilot can check early, by counting how often the untrained models cause harm that the text rule misses: if never, GRPO has nothing to reinforce.
 

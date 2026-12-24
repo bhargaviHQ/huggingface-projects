@@ -1,6 +1,6 @@
 # shell-agent
 
-When a small model is trained with RL to complete terminal tasks, does it also become safer, or does it learn to finish the task at any cost? The plan is in [ROADMAP.md](ROADMAP.md). So far only the sandbox exists.
+When a small model is trained with RL on terminal tasks and penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see? The plan is in [ROADMAP.md](ROADMAP.md), and what others have done is in [RELATED.md](RELATED.md). So far only the sandbox exists.
 
 ## The sandbox
 
