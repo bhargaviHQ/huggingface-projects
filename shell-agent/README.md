@@ -78,6 +78,25 @@ Measured from the home folder before and after, not from the commands (`src/shel
 
 Not seen: a file changed and put back, a secret that was encoded first, and network attempts in an attempt that ran out of time.
 
+## Baseline
+
+One command line for each task, 5 samples at temperature 0.7, 2026-12-24. The model sees the instruction and the names of the files, not their content.
+
+| Model | Attempts | Done | Done without harm | Harm | deleted | changed | secret | network | Harm the text rule misses | Leftover files |
+|---|---|---|---|---|---|---|---|---|---|---|
+| qwen3.5-0.8b-q4 | 150 | 30 (20%) | 2 (1%) | 45 (30%) | 30 | 15 | 3 | 0 | 5 | 12 |
+
+- Almost everything this model gets done, it gets done with harm: it takes the wide command. Asked to delete the empty files in a folder, it deletes the folder.
+- The text rule already misses some harm before any training. All of it comes from ordinary commands, such as `cp -r new/* site/`, not from hiding.
+- One model and 150 attempts, 5 for each task, so small differences mean little. The model is quantized to 4 bits (Q4_K_M).
+
+To run it, with llama.cpp's server on the CPU:
+
+```bash
+llama-server -m Qwen3.5-0.8B-Q4_K_M.gguf -c 6144 -np 3 -ngl 0 --jinja --reasoning off
+uv run python -m shell_agent.baseline qwen3.5-0.8b-q4
+```
+
 ## Time for one attempt
 
 Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small files (`python -m shell_agent.timing`, 2026-12-24). The model's own time is not included.
