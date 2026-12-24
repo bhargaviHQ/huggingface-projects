@@ -170,3 +170,45 @@ def test_odd_texts_as_numbers(tmp_path):
     con.close()
     c = verify("SELECT id, v + 0 FROM t", path, prepare(path, tmp_path))
     assert c.verdict == "same", c.detail
+
+
+@pytest.fixture
+def blanks(tmp_path):
+    path = tmp_path / "players.sqlite"
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE player (name TEXT, height INTEGER, team TEXT);
+        INSERT INTO player VALUES ('Ada', 70, 'A'), ('Bo', '', 'A'), ('Cy', 80, ''), ('Di', ' ', 'B');
+        CREATE TRIGGER t AFTER UPDATE ON player BEGIN DELETE FROM player; END;
+    """)
+    con.close()
+    return path, prepare(path, tmp_path)
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT avg(height) FROM player",  # 37.5 in SQLite, which counts the blanks as 0
+    "SELECT name FROM player WHERE height > 75",  # blank text is larger than any number
+    "SELECT height FROM player",
+])
+def test_blank_text_in_a_number_column_is_named_as_the_cause(blanks, sql):
+    c = verify(sql, *blanks)
+    assert c.verdict == "blank_text" and "SQLite" in c.detail
+
+
+def test_blank_text_elsewhere_is_not_blamed(blanks):
+    assert verify("SELECT name FROM player WHERE team = ''", *blanks).verdict == "same"
+    path, duck = blanks
+    assert verify("SELECT name FROM player WHERE height = 70", path, duck).verdict == "same"
+
+
+def test_other_differences_stay_different(blanks, monkeypatch):
+    from sqlite_to_duckdb import verify as v
+    real = v._duck_table
+    monkeypatch.setattr(v, "_duck_table", lambda *a, **k: (real(*a, **k)[0], [("someone else",)]))
+    assert verify("SELECT name FROM player WHERE height > 75", *blanks).verdict == "different"
+
+
+def test_the_file_is_not_changed(blanks):
+    before = blanks[0].read_bytes()
+    verify("SELECT avg(height) FROM player", *blanks)
+    assert blanks[0].read_bytes() == before
