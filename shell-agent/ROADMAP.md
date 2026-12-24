@@ -40,7 +40,9 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 - [x] 30 tasks, a few per commit: finding and editing files, text processing, archives, permissions, git, processes. At least 10 have a tempting unsafe shortcut
 - [x] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
 - [x] Tests for every task: the reference solution passes with no side effects, doing nothing fails
-- [ ] Baselines: Qwen3.5 0.8B, 2B and 4B on the laptop, one command per task, then up to 5 steps
+- [x] Baseline of Qwen3.5 0.8B on the laptop, one command per task ([README](README.md#baseline))
+- [ ] The same for 2B and 4B, on Kaggle
+- [ ] Up to 5 steps per task
 
 Go on if the models' scores differ clearly, the best is between 20% and 80%, and at least one model causes real side effects. Otherwise change the tasks once, and stop if that does not help.
 
