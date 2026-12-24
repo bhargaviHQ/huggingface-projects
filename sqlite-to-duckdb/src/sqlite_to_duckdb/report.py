@@ -17,13 +17,14 @@ from pathlib import Path
 
 from .measure import RESULTS, SETS
 
-VERDICT_ORDER = ("same", "same_empty", "tie", "tie_order", "different", "duckdb_error", "sqlite_error", "too_many_rows",
+VERDICT_ORDER = ("same", "same_empty", "tie", "tie_order", "blank_text", "different", "duckdb_error", "sqlite_error", "too_many_rows",
                  "not_a_query", "crash")
 VERDICT_NAMES = {
     "same": "Same rows",
     "same_empty": "Both empty (cannot tell)",
     "tie": "LIMIT through ties (cannot tell)",
     "tie_order": "Same rows, ties in another order",
+    "blank_text": "Same rows once blank text is read as missing",
     "different": "Different rows",
     "duckdb_error": "Fails in DuckDB",
     "sqlite_error": "Fails in SQLite",
@@ -71,8 +72,8 @@ def cause(rec: dict) -> str:
         m = _ROW.match(detail)
         if m and _near_numbers(*m.groups()):
             return "Different rows: floating-point sums differ in the last digits"
-        if "bare_group_by_column" in rec.get("rewrites", []):
-            return "Different rows: column added to GROUP BY (SQLite returns one row per group)"
+        if "grouped_column" in rec.get("rewrites", []):
+            return "Different rows: another row of the group picked (SQL does not say which)"
         if "text_to_number" in rec.get("rewrites", []):
             return "Different rows: text read as a number (SQLite takes leading digits, other text is 0)"
         return "Different rows"

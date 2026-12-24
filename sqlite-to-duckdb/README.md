@@ -54,8 +54,8 @@ The queries with different rows or a DuckDB error, by cause (from the error mess
 | Text compared with a number (IN, JOIN or comparison) | 0 | 0 | 1 | 1 |
 | Different rows: floating-point sums differ in the last digits | 1 | 0 | 0 | 1 |
 
-- **Column added to GROUP BY** (`SELECT language, countrycode, max(percentage) FROM countrylanguage GROUP BY countrycode`): SQLite returns one row per group and picks a language; the converter adds the column to `GROUP BY`, which returns one row per language too.
-- **Column neither grouped nor aggregated** in `HAVING`, or through `SELECT *`: not converted.
+- **Another row of the group** (`SELECT id, name, count(*) FROM team GROUP BY id`, with several names per id): SQLite returns one row per group and does not say which name it takes. The converter uses `FIRST`, or `ARG_MAX_NULL` / `ARG_MIN_NULL` next to a single `max` / `min`, where SQLite does say. The numbers in the table are from before this rewrite, when the column was added to `GROUP BY`.
+- **`SELECT *` with a `GROUP BY`**: not converted.
 - **Functions DuckDB does not have**: `julianday` and `datetime`, used in BIRD date arithmetic.
 - **`CAST` of text that is not a number**: SQLite's `CAST('1:' AS INTEGER)` is 1; DuckDB fails.
 - **Subqueries that return several rows** where SQLite quietly takes the first.
