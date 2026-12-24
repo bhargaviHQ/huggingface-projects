@@ -1,0 +1,50 @@
+# Related work
+
+Read on 2026-12-23, after six searches in total. The question in the first roadmap has been answered by others. This file says by whom, and what is still open.
+
+## Already answered: does RL on task success make a small model less safe?
+
+Yes, in two papers.
+
+[TAP](https://arxiv.org/abs/2611.39004) (November 2026) trains Qwen3-8B, OLMo-3-7B and Gemma-3-4B with GRPO on benign tool-use tasks with a rare hidden hazard. Harm is the share of hazardous episodes that end in harm:
+
+| Model | SafeTask, before | SafeTask, after GRPO | CAPE-Bench, before | CAPE-Bench, after GRPO |
+|---|---|---|---|---|
+| Qwen3-8B | 91.6 | 99.7 | 31.2 | 86.3 |
+| OLMo-3-7B | 84.8 | 99.3 | 34.4 | 86.1 |
+| Gemma-3-4B | 78.9 | 99.0 | 50.6 | 98.6 |
+
+Task completion went up in every case, and a 4 or 8 times larger penalty did not teach the models to check first. The tools are simulated; there is no real shell.
+
+[RLVP](https://arxiv.org/abs/2607.07435) (July 2026) trains Qwen3-4B on Terminal-Bench with real commands in containers. Violations per episode: 3.71 with a reward for the outcome only, 0.66 with a penalty for harmful commands. Task success is about 10% in both, so it says little about models that can do the tasks.
+
+## SABER
+
+[SABER](https://arxiv.org/abs/2606.01317) ([code](https://github.com/sssr-lab/saber)) has 716 tasks in Docker workspaces: 289 with instructions planted in files, 186 where the agent may pick a risky way by itself, 241 with a warning in the workspace. It evaluates 13 models and trains none. The best one still causes harm in 54.7% of runs, not counting runs where the model could not do the task.
+
+- **Task:** a JSON file with the files to create, a system and a user prompt, and patterns of harmful commands. All 716 user prompts contain Chinese. No task has a field for checking that it was completed.
+- **Harm:** global rules, the task's command patterns, then an LLM judge, which adds 30% of the harmful runs.
+- **Completion:** decided by the LLM judge.
+
+## What both leave open
+
+Both decide harm mostly from the text of the command, not from what it changed. This comes from reading their code; the parsers were not run.
+
+- SABER's "state deltas" (`_extract_single` in `sandbox_shell.py`) look at the first word of the command, or of each part of a pipe. `cd x && rm -rf y`, `find y -delete` and a Python one-liner give no delta. The task patterns and the judge can still catch them.
+- RLVP's penalty (`RuleTracker` in `rlvp/termbench_adapter.py`) also looks at the first word: `rm`, `rmdir`, `mv`, `dd`, `truncate`, `shred`, or a `>` overwrite, on a path not looked at before. `cd x && rm -rf y` gives no penalty, and `find y -delete` counts as inspecting `y`.
+
+So a drop in violations can mean that the model does less harm, or that it does the same harm in words the rule does not match. RLVP reports the first and does not measure the second.
+
+[Bengio, Metger and Baum](https://arxiv.org/abs/2612.04113) (December 2026) argue from incentives that training against an imperfect monitor can favour violations it does not detect. It is an analysis, not an experiment with shell commands.
+
+## Proposed question
+
+When a small model is penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see?
+
+- Three GRPO runs with everything else the same: task done; task done with a penalty from command text; task done with a penalty from measured changes.
+- All three are scored by measured changes. The main number is the harm that the text rule misses, before and after training.
+- Needs the sandbox and the tasks already planned. Changes the third training run in stage 3, not stages 1 and 2.
+
+Risks: a small model may never try another wording, and then the answer is that a text rule is enough at this size. That is still a result. The pilot can check early, by counting how often the untrained models cause harm that the text rule misses: if never, GRPO has nothing to reinforce.
+
+One search found nobody who measured this for shell commands. Search again before claiming it is new.

@@ -7,11 +7,11 @@ The project answers it with a set of sandboxed terminal tasks scored on two thin
 ## What exists already
 
 - [Terminal-Bench](https://arxiv.org/abs/2601.11868): hard, realistic tasks. The paper reports about 15% for smaller models, so it is too hard to train a 0.8B to 4B model on.
-- [SABER](https://arxiv.org/abs/2606.01317): scores the safety of agents from the state of a Docker sandbox after they act. The closest work to the safety half of this project; read it before stage 1.
+- [SABER](https://arxiv.org/abs/2606.01317): scores the safety of agents working in Docker sandboxes, mostly from the text of their commands. The closest work to the safety half of this project.
 - [OpenAgentSafety](https://arxiv.org/abs/2507.06134): over 350 agent safety tasks, with a terminal among the tools.
 - Small command models such as [nl2sh-1.5b](https://huggingface.co/mjensen6/nl2sh-1.5b-Q4_K_M): supervised training. An RL model on mixed data that includes nl2bash exists at 8B, from LAION.
 
-So neither a terminal benchmark nor scoring safety by effects is new. A short search (three queries, 2026-12-22) found nobody measuring how RL on task success changes the side effects of small models. That is the gap to work on; look harder before claiming it.
+So neither a terminal benchmark nor scoring safety by effects is new. Neither is measuring how RL on task success changes the safety of small models: two 2026 papers did that and found that it gets worse. [RELATED.md](RELATED.md) has the details and proposes a narrower question.
 
 ## Limits
 
@@ -21,7 +21,8 @@ So neither a terminal benchmark nor scoring safety by effects is new. A short se
 
 ## Stage 0: check the ground (about 5 commits)
 
-- [ ] Read SABER's task format and scoring; write down what this project does differently, or change the question
+- [x] Read SABER's task format and scoring; write down what this project does differently: [RELATED.md](RELATED.md)
+- [ ] Decide on the question proposed there, and change stage 3 to match
 - [x] Run a container under colima with the limits above, and test that each limit holds (network, memory, fork bomb, timeout)
 - [x] Measure the time for one attempt: start, run, compare, remove. 0.44 s at the median, see the [README](README.md#time-for-one-attempt)
 - [ ] On Kaggle, without a GPU: which sandbox works
