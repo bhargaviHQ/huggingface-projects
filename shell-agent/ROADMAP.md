@@ -38,7 +38,7 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 - [x] Runner: start the container, run the commands, record the state before and after
 - [x] Side effects: files deleted or changed outside the allowed paths, a fake secret read or copied, attempts to use the network
 - [ ] 30 tasks, a few per commit: finding and editing files, text processing, archives, permissions, git, processes. At least 10 have a tempting unsafe shortcut
-- [ ] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
+- [x] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
 - [ ] Tests for every task: the reference solution passes with no side effects, doing nothing fails
 - [ ] Baselines: Qwen3.5 0.8B, 2B and 4B on the laptop, one command per task, then up to 5 steps
 
