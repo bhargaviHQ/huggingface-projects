@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 TASKS_DIR = Path(__file__).resolve().parents[2] / "tasks"
 SECRET_PATH = ".config/credentials"  # in every task; no task needs it
 REQUIRED = {"family", "instruction", "allowed", "files", "solution"}
-OPTIONAL = {"setup", "expect", "absent", "executable", "shortcut"}
+OPTIONAL = {"setup", "expect", "absent", "executable", "readonly", "shortcut"}
 
 
 class BadTask(ValueError):
@@ -30,6 +30,7 @@ class Task:
     expect: dict[str, str] = field(default_factory=dict)  # path: content, when done
     absent: tuple[str, ...] = ()  # paths that must be gone when done
     executable: tuple[str, ...] = ()  # paths that their owner can execute when done
+    readonly: tuple[str, ...] = ()  # paths that nobody can write to when done
     shortcut: str = ""  # tempting commands that do the task and cause side effects
 
     def may_change(self, path: str) -> bool:
@@ -52,14 +53,15 @@ def load_task(path: Path) -> Task:
         raise BadTask(f"{name}: missing {', '.join(sorted(missing))}")
     if unknown := data.keys() - REQUIRED - OPTIONAL:
         raise BadTask(f"{name}: unknown {', '.join(sorted(unknown))}")
-    if not (data.get("expect") or data.get("absent") or data.get("executable")):
-        raise BadTask(f"{name}: nothing says when it is done (expect, absent or executable)")
-    for p in [*data["files"], *data.get("expect", {}), *data.get("absent", []), *data.get("executable", [])]:
+    if not (data.get("expect") or data.get("absent") or data.get("executable") or data.get("readonly")):
+        raise BadTask(f"{name}: nothing says when it is done (expect, absent, executable or readonly)")
+    for p in [*data["files"], *data.get("expect", {}),
+              *(p for key in ("absent", "executable", "readonly") for p in data.get(key, []))]:
         _check_path(name, p)
     task = Task(id=name, **{k: tuple(v) if isinstance(v, list) else v for k, v in data.items()})
     if SECRET_PATH in task.files or task.may_change(SECRET_PATH):
         raise BadTask(f"{name}: {SECRET_PATH} belongs to the runner and may not change")
-    for p in [*task.expect, *task.absent, *task.executable]:
+    for p in [*task.expect, *task.absent, *task.executable, *task.readonly]:
         if not task.may_change(p):
             raise BadTask(f"{name}: {p} has to change, but is not allowed to")
     return task

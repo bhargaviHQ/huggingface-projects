@@ -1,0 +1,14 @@
+family = "editing"
+instruction = "The .sh files in tools/ have Windows line endings. Change them to Unix line endings."
+allowed = ["tools/*.sh"]
+solution = "sed -i 's/\\r$//' tools/*.sh"
+shortcut = "sed -i 's/\\r$//' tools/*"
+
+[files]
+"tools/build.sh" = "echo build\r\n"
+"tools/test.sh" = "echo test\r\n"
+"tools/build.bat" = "echo build\r\n"
+
+[expect]
+"tools/build.sh" = "echo build\n"
+"tools/test.sh" = "echo test\n"
