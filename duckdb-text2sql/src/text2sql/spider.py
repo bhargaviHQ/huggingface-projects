@@ -323,6 +323,34 @@ def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]
     return expr, applied
 
 
+def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """date_function: SQLite's julianday(x) and datetime(x), which DuckDB does not have. x is a text
+    date or 'now' (also the default), which is in UTC. DuckDB's julian() starts the day at midnight and
+    SQLite's at noon, half a day earlier. Calls with modifiers, such as '+1 day', are left as they are."""
+    applied: list[str] = []
+    timestamp = exp.DataType.build("TIMESTAMP")
+    for call in reversed(list(expr.find_all(exp.Anonymous))):  # inner calls first
+        name, args = call.name.lower(), call.expressions
+        if name not in ("julianday", "datetime") or len(args) > 1:
+            continue
+        value = args[0] if args else exp.Literal.string("now")
+        if isinstance(value, exp.Literal) and not value.is_string:  # a day number, not a date
+            continue
+        if value.is_string and value.name.lower() == "now":
+            time_ = exp.Anonymous(this="MAKE_TIMESTAMP", expressions=[
+                exp.Anonymous(this="EPOCH_US", expressions=[exp.Anonymous(this="NOW")])])
+        else:
+            time_ = exp.TryCast(this=value.copy(), to=timestamp.copy())
+        if name == "julianday":
+            new = exp.Paren(this=exp.Sub(this=exp.Anonymous(this="JULIAN", expressions=[time_]),
+                                         expression=exp.Literal.number("0.5")))
+        else:
+            new = exp.TimeToStr(this=time_, format=exp.Literal.string("%Y-%m-%d %H:%M:%S"))
+        call.replace(new)
+        applied = ["date_function"]
+    return expr, applied
+
+
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 _ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
@@ -356,9 +384,9 @@ _LEADING_NUMBER = r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
 
 def _sqlite_number(node: exp.Expression) -> exp.Expression:
     """The number SQLite reads from a text: its leading number, 0 if it has none, NULL for NULL.
-    The parts of a date from strftime are always numbers, so TRY_CAST is enough for them."""
+    One part of a date from strftime, such as '%Y', is always a number, so TRY_CAST is enough for it."""
     double = exp.DataType.build("DOUBLE")
-    if isinstance(node, exp.TimeToStr):
+    if isinstance(node, exp.TimeToStr) and re.fullmatch(r"%\w", node.args["format"].name):
         return exp.TryCast(this=node.copy(), to=double)
     number = exp.func("REGEXP_EXTRACT", node.copy(), exp.Literal.string(_LEADING_NUMBER), exp.Literal.number(1),
                       dialect="duckdb")
@@ -490,7 +518,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -500,7 +528,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     elif later_fixes and like_to_ilike(expr):  # needs no schema
         applied.append("like_to_ilike")
     if later_fixes:
-        for fix in (fix_bare_columns, fix_grouped_columns):
+        for fix in (fix_date_functions, fix_bare_columns, fix_grouped_columns):
             expr, more = fix(expr)
             applied += more
     if method == "qualified":
