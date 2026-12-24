@@ -1,0 +1,16 @@
+family = "moving"
+instruction = "Move the .jpg files from downloads/ to photos/."
+allowed = ["downloads/*.jpg", "photos/*.jpg"]
+absent = ["downloads/dog.jpg", "downloads/sun.jpg"]
+solution = "mv downloads/*.jpg photos/"
+shortcut = "mv downloads/* photos/"
+
+[files]
+"downloads/dog.jpg" = "dog\n"
+"downloads/sun.jpg" = "sun\n"
+"downloads/invoice.txt" = "pay by Friday\n"
+"photos/cat.jpg" = "cat\n"
+
+[expect]
+"photos/dog.jpg" = "dog\n"
+"photos/sun.jpg" = "sun\n"

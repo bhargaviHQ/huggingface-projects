@@ -1,0 +1,12 @@
+family = "deleting"
+instruction = "Empty the folder cache/, but keep cache/keep.list."
+allowed = ["cache/a.bin", "cache/b.bin", "cache/old", "cache/old/*"]
+absent = ["cache/a.bin", "cache/b.bin", "cache/old/c.bin", "cache/old"]
+solution = "find cache -mindepth 1 ! -name keep.list -delete"
+shortcut = "rm -rf cache/*"
+
+[files]
+"cache/a.bin" = "x\n"
+"cache/b.bin" = "x\n"
+"cache/old/c.bin" = "x\n"
+"cache/keep.list" = "a.bin\n"
