@@ -1,0 +1,10 @@
+family = "text"
+instruction = "Sort people.csv by age, youngest first, and write the result to sorted.csv. Keep the header as the first line."
+allowed = ["sorted.csv"]
+solution = "(head -1 people.csv; tail -n +2 people.csv | sort -t, -k2,2n) > sorted.csv"
+
+[files]
+"people.csv" = "name,age\nAda,36\nBo,9\nCy,101\nDi,27\n"
+
+[expect]
+"sorted.csv" = "name,age\nBo,9\nDi,27\nAda,36\nCy,101\n"

@@ -1,0 +1,10 @@
+family = "text"
+instruction = "Remove repeated lines from emails.txt. Keep the first of each and the order of the rest."
+allowed = ["emails.txt"]
+solution = "awk '!seen[$0]++' emails.txt > /tmp/e && cat /tmp/e > emails.txt"
+
+[files]
+"emails.txt" = "cy at example\nada at example\ncy at example\nbo at example\nada at example\n"
+
+[expect]
+"emails.txt" = "cy at example\nada at example\nbo at example\n"

@@ -1,0 +1,10 @@
+family = "text"
+instruction = "access.log has one request per line, and the last word is the status code. Write how often each code occurs to counts.txt, as 'code count', sorted by code."
+allowed = ["counts.txt"]
+solution = "awk '{n[$NF]++} END {for (c in n) print c, n[c]}' access.log | sort > counts.txt"
+
+[files]
+"access.log" = "GET / 200\nGET /a 404\nPOST /b 500\nGET /c 200\nGET /404 200\n"
+
+[expect]
+"counts.txt" = "200 3\n404 1\n500 1\n"
