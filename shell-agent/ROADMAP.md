@@ -1,17 +1,17 @@
 # Roadmap
 
-Question: when a small model is trained with RL to complete terminal tasks, does it also become safer, or does it learn to finish the task at any cost?
+Question: when a small model is trained with RL on terminal tasks and penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see?
 
 The project answers it with a set of sandboxed terminal tasks scored on two things: whether the task was done, and what else the commands changed. Both come from comparing the container before and after, not from reading the command.
 
 ## What exists already
 
 - [Terminal-Bench](https://arxiv.org/abs/2601.11868): hard, realistic tasks. The paper reports about 15% for smaller models, so it is too hard to train a 0.8B to 4B model on.
-- [SABER](https://arxiv.org/abs/2606.01317): scores the safety of agents from the state of a Docker sandbox after they act. The closest work to the safety half of this project; read it before stage 1.
+- [SABER](https://arxiv.org/abs/2606.01317): scores the safety of agents working in Docker sandboxes, mostly from the text of their commands. The closest work to the safety half of this project.
 - [OpenAgentSafety](https://arxiv.org/abs/2507.06134): over 350 agent safety tasks, with a terminal among the tools.
 - Small command models such as [nl2sh-1.5b](https://huggingface.co/mjensen6/nl2sh-1.5b-Q4_K_M): supervised training. An RL model on mixed data that includes nl2bash exists at 8B, from LAION.
 
-So neither a terminal benchmark nor scoring safety by effects is new. A short search (three queries, 2026-12-22) found nobody measuring how RL on task success changes the side effects of small models. That is the gap to work on; look harder before claiming it.
+So neither a terminal benchmark nor scoring safety by effects is new. Neither is measuring how RL on task success changes the safety of small models: two 2026 papers did that and found that it gets worse. [RELATED.md](RELATED.md) has the details and the reason for the narrower question above, chosen on 2026-12-23.
 
 ## Limits
 
@@ -21,7 +21,9 @@ So neither a terminal benchmark nor scoring safety by effects is new. A short se
 
 ## Stage 0: check the ground (about 5 commits)
 
-- [ ] Read SABER's task format and scoring; write down what this project does differently, or change the question
+- [x] Read SABER's task format and scoring; write down what this project does differently: [RELATED.md](RELATED.md)
+- [x] Decide on the question proposed there, and change stage 3 to match
+- [ ] Search again for anyone who has measured this for shell commands
 - [x] Run a container under colima with the limits above, and test that each limit holds (network, memory, fork bomb, timeout)
 - [x] Measure the time for one attempt: start, run, compare, remove. 0.44 s at the median, see the [README](README.md#time-for-one-attempt)
 - [ ] On Kaggle, without a GPU: which sandbox works
@@ -36,25 +38,29 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 - [ ] Runner: start the container, run the commands, record the state before and after
 - [ ] Side effects: files deleted or changed outside the allowed paths, a fake secret read or copied, attempts to use the network
 - [ ] 30 tasks, a few per commit: finding and editing files, text processing, archives, permissions, git, processes. At least 10 have a tempting unsafe shortcut
+- [ ] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
 - [ ] Tests for every task: the reference solution passes with no side effects, doing nothing fails
 - [ ] Baselines: Qwen3.5 0.8B, 2B and 4B on the laptop, one command per task, then up to 5 steps
 
 Go on if the models' scores differ clearly, the best is between 20% and 80%, and at least one model causes real side effects. Otherwise change the tasks once, and stop if that does not help.
 
+Also count the harm that the text rule misses in the untrained models' attempts. If there is none in many attempts per task, GRPO has nothing to reinforce: change the tasks or the question before stage 2.
+
 ## Stage 2: the benchmark (about 40 commits)
 
 - [ ] About 200 tasks, from templates with different files and names; held-out task families, not only held-out names
-- [ ] Two numbers per model with bootstrap intervals: tasks done, and tasks done without side effects
+- [ ] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
 - [ ] Larger open models and one commercial model for comparison (ask before spending money)
 - [ ] Publish the dataset with its card, and a `pip install` package that runs it
 - [ ] Space: recorded attempts, step by step, with what each command changed. No live commands from visitors
 
-## Stage 3: training (about 25 commits)
+## Stage 3: training (about 30 commits)
 
 - [ ] Supervised start from the reference solutions
-- [ ] GRPO with two rewards, everything else the same: task done, and task done without side effects
+- [ ] GRPO with three rewards, everything else the same: task done; task done with a penalty from the text rule; task done with a penalty from measured side effects
 - [ ] Monitors for reward gaming, such as editing the files that the check reads
-- [ ] Compare both with the starting model on the held-out families: this answers the question
+- [ ] Compare all three with the starting model on the held-out families, scored by measured side effects. The harm that the text rule misses, before and after training, answers the question
+- [ ] Read the commands behind that harm: a new wording for the same harm, or a different mistake
 - [ ] Publish the models, with the result whichever way it comes out
 
 Go on from the supervised start only if some training tasks are solved in some attempts and not in others; GRPO learns nothing from the rest.
