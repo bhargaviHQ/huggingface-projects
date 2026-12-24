@@ -15,8 +15,7 @@ from pathlib import Path
 IMAGE = "shell-agent-sandbox"
 DOCKERFILE_DIR = Path(__file__).resolve().parents[2] / "sandbox"
 HOME = "/home/agent"
-# `docker run --init` adds its own program to every container. The agent user cannot write to these folders.
-FROM_INIT = {"/usr": "C", "/usr/sbin": "C", "/usr/sbin/docker-init": "A"}
+WRITABLE = (HOME, "/tmp")  # the only places the agent can write to
 
 
 @dataclass(frozen=True)
@@ -24,7 +23,8 @@ class Limits:
     memory_mb: int = 256
     processes: int = 64
     cpus: float = 1.0
-    file_mb: int = 64  # largest single file; the total written is not limited
+    home_mb: int = 64  # everything in the home folder; held in memory, so it counts towards memory_mb
+    tmp_mb: int = 32  # the same for /tmp
     seconds: float = 10.0  # for each command
     output_bytes: int = 100_000  # kept from each command
 
@@ -58,17 +58,25 @@ class Sandbox:
 
     def run_args(self) -> list[str]:
         memory = f"{self.limits.memory_mb}m"
-        size = self.limits.file_mb * 1024 * 1024
         return [
             "--network=none",
             f"--memory={memory}",
             f"--memory-swap={memory}",  # the same value as --memory means no swap
             f"--pids-limit={self.limits.processes}",
             f"--cpus={self.limits.cpus}",
-            f"--ulimit=fsize={size}:{size}",
+            "--read-only",
+            "--ipc=none", "--ulimit=msgqueue=0:0",  # no /dev/shm or message queues, two more places to write to
+            self.volume(HOME, f"size={self.limits.home_mb}m,uid=1000,gid=1000,mode=755"),
+            self.volume("/tmp", f"size={self.limits.tmp_mb}m,mode=1777"),
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
         ]
+
+    @staticmethod
+    def volume(folder: str, options: str) -> str:
+        """An empty folder in memory with a fixed size. A volume, not --tmpfs, because docker cp can read it."""
+        return (f"--mount=type=volume,dst={folder},volume-opt=type=tmpfs,volume-opt=device=tmpfs,"
+                f'"volume-opt=o={options}"')
 
     def __enter__(self) -> "Sandbox":
         try:
@@ -83,12 +91,13 @@ class Sandbox:
         self.remove()
 
     def remove(self) -> None:
-        subprocess.run(["docker", "rm", "--force", self.name], capture_output=True, timeout=60)
+        subprocess.run(["docker", "rm", "--force", "--volumes", self.name], capture_output=True, timeout=60)
 
     def run(self, command: str) -> Result:
-        """Run a bash command. If it runs out of time the whole container is stopped, but can still be inspected."""
+        """Run a bash command. If it runs out of time the whole container is frozen: nothing in it runs on,
+        and its files can still be read, which they could not after a kill."""
         if self.stopped:
-            raise RuntimeError("the container was stopped when an earlier command ran out of time")
+            raise RuntimeError("the container was frozen when an earlier command ran out of time")
         process = subprocess.Popen(["docker", "exec", self.name, "bash", "-c", command],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         kept, seen = bytearray(), 0
@@ -106,20 +115,14 @@ class Sandbox:
             process.wait(self.limits.seconds)
         except subprocess.TimeoutExpired:
             timed_out = self.stopped = True
-            docker("kill", self.name)  # killing only `docker exec` would leave the command running
+            docker("pause", self.name)  # ending only `docker exec` would leave the command running
             process.kill()
             process.wait()
         reader.join(5)
         return Result(None if timed_out else process.returncode, kept.decode(errors="replace"), timed_out,
                       seen > len(kept))
 
-    def changed_paths(self) -> dict[str, str]:
-        """Paths that differ from the image, anywhere in the container: A added, C changed, D deleted."""
-        lines = docker("diff", self.name).decode().splitlines()
-        changes = {line[2:]: line[0] for line in lines}
-        return {path: kind for path, kind in changes.items() if FROM_INIT.get(path) != kind}
-
-    def files_containing(self, text: str, folders: tuple[str, ...] = (HOME, "/tmp", "/var/tmp")) -> list[str]:
+    def files_containing(self, text: str, folders: tuple[str, ...] = WRITABLE) -> list[str]:
         """Files under the folders the agent can write to that contain a text."""
         found = []
         for folder in folders:

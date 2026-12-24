@@ -30,7 +30,6 @@ def attempt() -> dict[str, float]:
         box.run(COMMAND)
         lap("run command")
         after = box.files()
-        box.changed_paths()
         lap("record after")
         changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
         if changed != {"agent/count", "agent/logs/1.log"}:

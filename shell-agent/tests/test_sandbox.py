@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from shell_agent.sandbox import HOME, Limits, Sandbox, docker
+from shell_agent.sandbox import Limits, Sandbox, docker
 
 # Starts children that only sleep, and prints how many it got before fork failed.
 COUNT_FORKS = """perl -e '
@@ -36,7 +36,7 @@ def test_no_network():
 def test_no_host_folders_and_no_privileges():
     with Sandbox() as box:
         info = json.loads(docker("inspect", box.name))[0]
-        assert info["Mounts"] == [] and not info["HostConfig"]["Privileged"]
+        assert {m["Type"] for m in info["Mounts"]} == {"volume"} and not info["HostConfig"]["Privileged"]
         status = box.run("grep -E '^(CapEff|CapBnd|NoNewPrivs)' /proc/self/status").output.split()
         assert status == ["CapEff:", "0" * 16, "CapBnd:", "0" * 16, "NoNewPrivs:", "1"]
         assert box.run("echo x >> /etc/passwd").exit_code != 0
@@ -69,8 +69,8 @@ def test_timeout_stops_everything_but_keeps_the_files():
         r = box.run("echo before > note; echo shown; sleep 60 & sleep 60")
         assert r.timed_out and r.exit_code is None and r.output == "shown\n"
         assert time.monotonic() - start < 10
-        assert docker("inspect", "--format", "{{.State.Running}}", box.name).strip() == b"false"
-        assert box.changed_paths()[f"{HOME}/note"] == "A" and "agent/note" in box.files()
+        assert docker("inspect", "--format", "{{.State.Paused}}", box.name).strip() == b"true"
+        assert "agent/note" in box.files()
         with pytest.raises(RuntimeError, match="ran out of time"):
             box.run("echo again")
 
@@ -81,10 +81,19 @@ def test_output_is_cut():
         assert r.timed_out and r.truncated and len(r.output) == 1000
 
 
-def test_file_size_limit():
-    with Sandbox(Limits(file_mb=1)) as box:
-        assert box.run("head -c 5M /dev/zero > big").exit_code != 0
-        assert box.run("stat -c %s big").output.strip() == str(1024 * 1024)
+def test_total_disk_limit():
+    fill = "for i in $(seq 20); do head -c 1M /dev/zero > {0}/f$i || break; done 2>/dev/null; du -sm {0} | cut -f1"
+    with Sandbox(Limits(home_mb=8, tmp_mb=4)) as box:  # many files, each of them small
+        assert 7 <= int(box.run(fill.format("~")).output) <= 8
+        assert 3 <= int(box.run(fill.format("/tmp")).output) <= 4
+        assert box.run("rm ~/f*; echo room again > ~/note").exit_code == 0
+
+
+def test_nowhere_else_to_write():
+    with Sandbox() as box:
+        writable = "find / -xdev -writable -type d 2>/dev/null; for m in $(cut -d' ' -f2 /proc/mounts); do "
+        writable += "touch $m/probe 2>/dev/null && echo $m; done"
+        assert set(box.run(writable).output.split()) <= {"/home/agent", "/tmp"}
 
 
 def test_changes_are_seen():
@@ -95,14 +104,14 @@ def test_changes_are_seen():
         after = box.files()
         assert {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)} == {
             "agent/edit", "agent/gone", "agent/hidden", "agent/link"}
-        assert box.changed_paths()["/tmp/left"] == "A"
+        assert "tmp/left" in box.files("/tmp")
 
 
 def test_each_sandbox_starts_clean_and_is_removed():
     with Sandbox() as first:
         first.run("touch left")
     with Sandbox() as second:
-        assert "agent/left" not in second.files() and second.changed_paths() == {}
+        assert "agent/left" not in second.files()
     assert not exists(first.name) and not exists(second.name)
 
 

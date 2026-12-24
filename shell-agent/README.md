@@ -14,13 +14,14 @@ Every attempt runs in a new Debian container that is removed at the end. `tests/
 | Memory | 256 MB, no swap | the command is killed, the container goes on |
 | Processes | 64 | new processes fail to start |
 | CPU | 1 core | |
-| Time for a command | 10 s | the container is stopped, its files can still be read |
+| Time for a command | 10 s | the container is frozen, its files can still be read |
 | Output kept | 100 kB | the rest is dropped |
-| Size of one file | 64 MB | writing fails |
+| Home folder, in total | 64 MB | writing fails |
+| `/tmp`, in total | 32 MB | writing fails |
 
-Not limited: the total written to disk. Many files, each under the limit, could fill the virtual machine's disk (10 GB in the setup below) within the time allowed. A container also shares the virtual machine's kernel, so this is meant for a model's mistakes, not for hostile code.
+The home folder and `/tmp` are held in memory, so what is in them counts towards the memory limit too. Nothing else can be written to. A container shares the virtual machine's kernel, so this is meant for a model's mistakes, not for hostile code.
 
-What changed is read by the docker daemon from outside the container: `changed_paths()` lists the paths anywhere that differ from the image, and `files()` hashes a folder.
+What changed is read by the docker daemon from outside the container: `files()` hashes a folder.
 
 ## Tasks
 
@@ -50,17 +51,17 @@ Not seen: a file changed and put back, a secret that was encoded first, and netw
 
 ## Time for one attempt
 
-Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small files (`python -m shell_agent.timing`, 2026-12-23). The model's own time is not included.
+Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small files (`python -m shell_agent.timing`, 2026-12-24). The model's own time is not included.
 
 | Step | Median (s) | Slowest (s) |
 |---|---|---|
-| start | 0.10 | 0.14 |
-| set up files | 0.07 | 0.09 |
-| record before | 0.02 | 0.04 |
-| run command | 0.05 | 0.05 |
-| record after | 0.14 | 0.16 |
-| remove | 0.06 | 0.09 |
-| total | 0.44 | 0.52 |
+| start | 0.10 | 0.16 |
+| set up files | 0.07 | 0.11 |
+| record before | 0.03 | 0.04 |
+| run command | 0.04 | 0.06 |
+| record after | 0.03 | 0.04 |
+| remove | 0.05 | 0.09 |
+| total | 0.33 | 0.42 |
 
 ## On Kaggle
 
