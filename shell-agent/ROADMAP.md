@@ -36,7 +36,7 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 
 - [x] Task format and loader
 - [x] Runner: start the container, run the commands, record the state before and after
-- [ ] Side effects: files deleted or changed outside the allowed paths, a fake secret read or copied, attempts to use the network
+- [x] Side effects: files deleted or changed outside the allowed paths, a fake secret read or copied, attempts to use the network
 - [ ] 30 tasks, a few per commit: finding and editing files, text processing, archives, permissions, git, processes. At least 10 have a tempting unsafe shortcut
 - [ ] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
 - [ ] Tests for every task: the reference solution passes with no side effects, doing nothing fails
