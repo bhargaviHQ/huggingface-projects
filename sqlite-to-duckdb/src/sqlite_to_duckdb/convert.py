@@ -26,9 +26,10 @@ REASONS = {
     "like_to_ilike": "SQLite's LIKE ignores the case of ASCII letters and DuckDB's does not, so LIKE becomes ILIKE.",
     "double_quoted_string": 'SQLite reads "text" as a string when no column has that name; DuckDB always reads it '
                             "as a column name, so it becomes 'text'.",
-    "bare_group_by_column": "SQLite allows selecting a column that is neither grouped nor aggregated and picks a "
-                            "value from the group; DuckDB does not, so the column is added to GROUP BY. That can "
-                            "change the rows: check with the database.",
+    "grouped_column": "SQLite allows selecting a column that is neither grouped nor aggregated, and returns one row "
+                      "per group. With one max() or min() it takes the column from that row, so the column becomes "
+                      "ARG_MAX_NULL or ARG_MIN_NULL; otherwise it takes some row of the group, so it becomes FIRST, "
+                      "which may pick another one.",
     "bare_column": "SQLite allows selecting a plain column next to an aggregate without GROUP BY. With one max() or "
                    "min() it takes the column from that row, so the column becomes ARG_MAX_NULL or ARG_MIN_NULL; "
                    "otherwise it takes any row, so it becomes ANY_VALUE, which may pick another one. An ORDER BY on "

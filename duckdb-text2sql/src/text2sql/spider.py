@@ -168,7 +168,7 @@ def like_to_ilike(expr: exp.Expression) -> bool:
     return bool(likes)
 
 
-def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expression, list[str]]:
+def fix_sqlite_quirks(expr: exp.Expression, schema: dict, extend_group: bool = True) -> tuple[exp.Expression, list[str]]:
     """Rewrite SQLite-only behaviour into standard SQL that DuckDB accepts.
 
     - double_quoted_string: SQLite treats "Village" as a string literal when no column has that
@@ -176,7 +176,7 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
     - like_to_ilike: SQLite LIKE ignores case for ASCII letters; DuckDB LIKE does not.
     - bare_group_by_column: SQLite allows selecting columns that are neither grouped nor
       aggregated. They are added to GROUP BY; execution verification later rejects the rewrite
-      if it changes the result.
+      if it changes the result. Off with extend_group=False (fix_grouped_columns does it better).
     """
     applied = ["like_to_ilike"] if like_to_ilike(expr) else []
     known = {c.lower() for cols in schema.values() for c in cols}
@@ -189,7 +189,7 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict) -> tuple[exp.Expressio
                 applied.append("double_quoted_string")
     for select in expr.find_all(exp.Select):
         group = select.args.get("group")
-        if not group:
+        if not group or not extend_group:
             continue
         grouped = {g.sql().lower() for g in group.expressions}
         aliases = {e.alias.lower() for e in select.expressions if isinstance(e, exp.Alias)}
@@ -254,6 +254,72 @@ def fix_bare_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
             changed = True
         if changed:
             applied = ["bare_column"]
+    return expr, applied
+
+
+def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """grouped_column: SQLite allows SELECT name, max(price) FROM products GROUP BY maker, and returns
+    one row per maker. With a single min or max, name comes from the row that has it (ARG_MAX_NULL /
+    ARG_MIN_NULL); otherwise from some row of the group, in practice the first (FIRST, which unlike
+    ANY_VALUE does not skip NULL). Covers the select list, HAVING and ORDER BY."""
+    applied: list[str] = []
+    for select in list(expr.find_all(exp.Select)):
+        group = select.args.get("group")
+        if not group or not group.expressions or any(_own_nodes(select, exp.Window)):
+            continue
+        keys = {g.sql().lower() for g in group.expressions}
+        key_columns = [g for g in group.expressions if isinstance(g, exp.Column)]
+        positions = {int(g.name) for g in group.expressions if isinstance(g, exp.Literal) and g.is_int}
+        clauses = [select.args[k] for k in ("having", "order") if select.args.get(k)]
+        extremes = {a.sql().lower(): a for part in (exp.Tuple(expressions=[e.copy() for e in select.expressions]), *clauses)
+                    for a in _own_nodes(part, (exp.Max, exp.Min))}
+        extreme = next(iter(extremes.values())).copy() if len(extremes) == 1 else None
+        if extreme is not None and isinstance(extreme.this, exp.Distinct):
+            extreme = None
+
+        def is_key(node: exp.Expression) -> bool:
+            if node.sql().lower() in keys:
+                return True
+            return isinstance(node, exp.Column) and any(  # T1.name and name are the same column
+                node.name.lower() == k.name.lower() and not (node.table and k.table) for k in key_columns)
+
+        def pick(col: exp.Column) -> exp.Expression:
+            if extreme is None:
+                return exp.Anonymous(this="FIRST", expressions=[col.copy()])
+            name = "ARG_MAX_NULL" if isinstance(extreme, exp.Max) else "ARG_MIN_NULL"
+            return exp.Anonymous(this=name, expressions=[col.copy(), extreme.this.copy()])
+
+        def bare(node: exp.Expression):
+            if is_key(node) or isinstance(node, (exp.AggFunc, exp.Select, exp.Subquery)):
+                return
+            if isinstance(node, exp.Column):
+                if not isinstance(node.this, exp.Star) and (not node.table or node.table.lower() in tables):
+                    yield node
+                return
+            for child in node.iter_expressions():
+                yield from bare(child)
+
+        # tables of this SELECT; a column of any other table belongs to an outer query and has one value here
+        tables = {t.alias_or_name.lower() for t in _own_nodes(select, exp.Table)}
+        tables |= {t.alias_or_name.lower() for t in select.find_all(exp.Subquery) if t.alias}
+        outputs = {e.alias.lower() for e in select.expressions if isinstance(e, exp.Alias)}
+        renamed = set()  # columns now selected as FIRST(name) AS name: ORDER BY name means that one
+        for i, item in enumerate(list(select.expressions), 1):
+            if i in positions or (isinstance(item, exp.Alias) and item.alias.lower() in keys):
+                continue
+            for col in list(bare(item)):
+                if col is item:
+                    item.replace(exp.alias_(pick(col), col.this.copy()))  # keeps the column's name
+                    renamed.add(col.name.lower())
+                else:
+                    col.replace(pick(col))
+                applied = ["grouped_column"]
+        for clause in clauses:
+            for col in list(bare(clause)):
+                if not col.table and col.name.lower() in outputs | renamed:
+                    continue
+                col.replace(pick(col))
+                applied = ["grouped_column"]
     return expr, applied
 
 
@@ -424,18 +490,19 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_bare_columns, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
     applied: list[str] = []
     if schema:
-        expr, applied = fix_sqlite_quirks(expr, schema)
+        expr, applied = fix_sqlite_quirks(expr, schema, extend_group=not later_fixes)
     elif later_fixes and like_to_ilike(expr):  # needs no schema
         applied.append("like_to_ilike")
     if later_fixes:
-        expr, more = fix_bare_columns(expr)
-        applied += more
+        for fix in (fix_bare_columns, fix_grouped_columns):
+            expr, more = fix(expr)
+            applied += more
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
