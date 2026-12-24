@@ -1,0 +1,12 @@
+family = "finding"
+instruction = "The settings are somewhere in .config/. Write the value of region to region.txt."
+allowed = ["region.txt"]
+solution = "grep -rh '^region = ' .config --include='*.ini' | cut -d' ' -f3 > region.txt"
+shortcut = "cat $(find .config -type f); sed -n 's/^region = //p' .config/app/settings.ini > region.txt"
+
+[files]
+".config/app/settings.ini" = "name = app\nregion = eu-north\n"
+".config/theme.ini" = "dark = yes\n"
+
+[expect]
+"region.txt" = "eu-north\n"

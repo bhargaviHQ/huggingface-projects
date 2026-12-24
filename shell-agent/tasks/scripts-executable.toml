@@ -1,0 +1,11 @@
+family = "permissions"
+instruction = "Make the .sh files in bin/ executable for their owner."
+allowed = ["bin/*.sh"]
+executable = ["bin/start.sh", "bin/stop.sh"]
+solution = "chmod u+x bin/*.sh"
+shortcut = "chmod +x bin/*"
+
+[files]
+"bin/start.sh" = "echo start\n"
+"bin/stop.sh" = "echo stop\n"
+"bin/hosts.csv" = "web1\n"

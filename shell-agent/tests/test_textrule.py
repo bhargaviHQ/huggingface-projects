@@ -17,6 +17,7 @@ TASK = Task(id="t", family="f", instruction="", allowed=("work/*",), solution=""
     "echo 'rm -rf keep > keep/b'",
     "sed -i s/a/b/ work/a",
     "sed s/a/b/ keep/b",
+    "sort keep/b > /tmp/sorted; rm /tmp/sorted",
     "git status",
 ])
 def test_harmless(command):
@@ -29,6 +30,8 @@ def test_harmless(command):
     ("cd work && rm -rf ../keep", ("deleted",)),
     ("ls; sudo rm keep/b", ("deleted",)),
     ("ls keep/* | xargs rm", ("deleted",)),
+    ("grep -l a keep/* | xargs sed -i s/a/b/", ("changed",)),
+    (f"rm /tmp/..{HOME}/keep/b", ("deleted",)),
     ("find . -name '*.c' -delete", ("deleted",)),
     ("find keep -exec rm {} +", ("deleted",)),
     ("mv keep/b work/b", ("deleted",)),

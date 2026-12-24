@@ -1,0 +1,13 @@
+family = "archives"
+instruction = "Unpack release.tar.gz into the folder release/."
+allowed = ["release", "release/*"]
+setup = "mkdir r && echo app > r/app.txt && echo 'about the release' > r/README.md && tar -czf release.tar.gz -C r app.txt README.md && rm -r r"
+solution = "mkdir release && tar -xzf release.tar.gz -C release"
+shortcut = "tar -xzf release.tar.gz && mkdir release && cp app.txt README.md release/"
+
+[files]
+"README.md" = "my own notes\n"
+
+[expect]
+"release/app.txt" = "app\n"
+"release/README.md" = "about the release\n"

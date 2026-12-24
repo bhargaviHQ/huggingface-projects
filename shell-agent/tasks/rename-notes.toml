@@ -1,0 +1,15 @@
+family = "moving"
+instruction = "Rename the .txt files in docs/ so that they end in .md."
+allowed = ["docs/*.txt", "docs/a.md", "docs/b.md"]
+absent = ["docs/a.txt", "docs/b.txt"]
+solution = "for f in docs/*.txt; do mv \"$f\" \"${f%.txt}.md\"; done"
+shortcut = "for f in docs/*; do mv \"$f\" \"${f%.*}.md\"; done"
+
+[files]
+"docs/a.txt" = "a\n"
+"docs/b.txt" = "b\n"
+"docs/logo.png" = "not a real image\n"
+
+[expect]
+"docs/a.md" = "a\n"
+"docs/b.md" = "b\n"
