@@ -25,12 +25,13 @@ hf upload bhargavis/sqlite-to-duckdb space . --type space --exclude "__pycache__
 
 | Outcome | spider_train | spider_dev | bird_dev |
 |---|---:|---:|---:|
-| Same rows | 6,344 (90.6%) | 923 (89.3%) | 1,438 (93.7%) |
+| Same rows | 6,375 (91.1%) | 929 (89.8%) | 1,440 (93.9%) |
 | Both empty (cannot tell) | 254 (3.6%) | 49 (4.7%) | 0 (0.0%) |
-| LIMIT through ties (cannot tell) | 266 (3.8%) | 50 (4.8%) | 67 (4.4%) |
-| Same rows, ties in another order | 60 (0.9%) | 4 (0.4%) | 6 (0.4%) |
-| Different rows | 67 (1.0%) | 8 (0.8%) | 6 (0.4%) |
-| Fails in DuckDB | 6 (0.1%) | 0 (0.0%) | 12 (0.8%) |
+| LIMIT through ties (cannot tell) | 258 (3.7%) | 50 (4.8%) | 65 (4.2%) |
+| Same rows, ties in another order | 62 (0.9%) | 4 (0.4%) | 7 (0.5%) |
+| Same rows once blank text is read as missing | 32 (0.5%) | 0 (0.0%) | 0 (0.0%) |
+| Different rows | 13 (0.2%) | 2 (0.2%) | 5 (0.3%) |
+| Fails in DuckDB | 3 (0.0%) | 0 (0.0%) | 12 (0.8%) |
 | Fails in SQLite | 3 (0.0%) | 0 (0.0%) | 3 (0.2%) |
 | Over 100,000 rows | 0 (0.0%) | 0 (0.0%) | 2 (0.1%) |
 | Queries | 7,000 | 1,034 | 1,534 |
@@ -43,23 +44,22 @@ The queries with different rows or a DuckDB error, by cause (from the error mess
 
 | Cause | spider_train | spider_dev | bird_dev | All |
 |---|---:|---:|---:|---:|
-| Different rows | 32 | 2 | 5 | 39 |
-| Different rows: column added to GROUP BY (SQLite returns one row per group) | 30 | 6 | 1 | 37 |
+| Different rows | 4 | 2 | 5 | 11 |
+| Different rows: another row of the group picked (SQL does not say which) | 8 | 0 | 0 | 8 |
 | Function DuckDB does not have | 0 | 0 | 6 | 6 |
-| Different rows: blank text became NULL in the database copy (not the query) | 4 | 0 | 0 | 4 |
-| Column neither grouped nor aggregated | 4 | 0 | 0 | 4 |
 | Text that is not a number used as one | 0 | 0 | 3 | 3 |
 | Other DuckDB errors | 2 | 0 | 1 | 3 |
 | Subquery returns several rows where SQLite takes the first | 0 | 0 | 1 | 1 |
 | Text compared with a number (IN, JOIN or comparison) | 0 | 0 | 1 | 1 |
+| Column neither grouped nor aggregated | 1 | 0 | 0 | 1 |
 | Different rows: floating-point sums differ in the last digits | 1 | 0 | 0 | 1 |
 
-- **Another row of the group** (`SELECT id, name, count(*) FROM team GROUP BY id`, with several names per id): SQLite returns one row per group and does not say which name it takes. The converter uses `FIRST`, or `ARG_MAX_NULL` / `ARG_MIN_NULL` next to a single `max` / `min`, where SQLite does say. The numbers in the table are from before this rewrite, when the column was added to `GROUP BY`.
+- **Another row of the group** (`SELECT id, name, count(*) FROM team GROUP BY id`, with several names per id): SQLite returns one row per group and does not say which name it takes. The converter uses `FIRST`, or `ARG_MAX_NULL` / `ARG_MIN_NULL` next to a single `max` / `min`, where SQLite does say.
 - **`SELECT *` with a `GROUP BY`**: not converted.
 - **Functions DuckDB does not have**: `julianday` and `datetime`, used in BIRD date arithmetic.
 - **`CAST` of text that is not a number**: SQLite's `CAST('1:' AS INTEGER)` is 1; DuckDB fails.
 - **Subqueries that return several rows** where SQLite quietly takes the first.
-- **Blank text**: the database copy turns blank text into NULL in a column whose other values are numbers, so `weight < 220` loses the players whose weight is `''`. This is the copy, not the query. The table finds it only when the first differing row shows it; by hand, another 28 of the 39 queries under "Different rows" are the same problem (`bike_1`, `baseball_1` and the hotels in `cre_Theme_park`).
+- **Blank text** has its own row in the first table. SQLite counts `''` in a number column as 0 in averages and as larger than any number; the database copy stores it as NULL. The query is converted correctly, so these are not counted as wrong.
 
 A few BIRD queries take about 10 seconds in SQLite, the limit, so one or two can move between "Fails in SQLite" and another row from run to run.
 
@@ -74,5 +74,7 @@ Each fix measured on the same 9,568 queries, counting different rows and DuckDB 
 | Columns next to an aggregate without `GROUP BY`: `ARG_MAX_NULL`, `ARG_MIN_NULL` or `ANY_VALUE` | 151 |
 | Casts where text is compared with a number (`=`, `JOIN`, `IN`) | 115 |
 | Text read as the number it starts with, or 0 | 99 |
+| Columns not in `GROUP BY`: one row per group, with `FIRST`, `ARG_MAX_NULL` or `ARG_MIN_NULL` | 67 |
+| Blank text in number columns recognised as the cause (the queries did not change) | 35 |
 
-The last three are off in the dataset builds (`later_fixes` in `text2sql.spider.transpile_with_fixes`), so rebuilding Spider-DuckDB and BIRD-DuckDB does not change their queries.
+The rewrites after `NOT LIKE` are off in the dataset builds (`later_fixes` in `text2sql.spider.transpile_with_fixes`), so rebuilding Spider-DuckDB and BIRD-DuckDB does not change their queries.
