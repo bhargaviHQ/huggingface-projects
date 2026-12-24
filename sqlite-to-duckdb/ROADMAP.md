@@ -33,7 +33,7 @@ No model and no server: the Space is a static page that runs the Python code in 
 - [x] Fix the most common causes in text2sql's conversion: bare columns without GROUP BY, text compared with a number, SQLite's reading of text as a number, and NOT LIKE losing its NOT (183 wrong queries down to 99)
 - [x] Bare columns with a GROUP BY: one row per group (99 wrong queries down to 67)
 - [x] Blank text that the database copy turns into NULL: recognised and explained (67 down to 35)
-- [ ] Next causes: `julianday` and `datetime` (6 queries)
+- [x] `julianday` and `datetime` without modifiers (35 down to 30)
 
 ## Step 4: the Space (done)
 

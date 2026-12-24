@@ -34,6 +34,8 @@ REASONS = {
                    "min() it takes the column from that row, so the column becomes ARG_MAX_NULL or ARG_MIN_NULL; "
                    "otherwise it takes any row, so it becomes ANY_VALUE, which may pick another one. An ORDER BY on "
                    "the single row is dropped.",
+    "date_function": "DuckDB has no julianday() or datetime(). julianday becomes julian() minus half a day, because "
+                     "SQLite starts the day at noon, and datetime becomes the same text from strftime().",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG: the number it starts with, or 0 "
                       "('1988-05-01' is 1988, 'NA' is 0). DuckDB raises an error, so that is written out; parts "
                       "of a date from strftime are always numbers and only get TRY_CAST(... AS DOUBLE).",

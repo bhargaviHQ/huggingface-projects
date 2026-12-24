@@ -1,5 +1,8 @@
 """Real queries from Spider (dev) and BIRD (dev) that needed each rewrite in the dataset builds."""
 
+import sqlite3
+
+import duckdb
 import pytest
 
 from sqlite_to_duckdb.convert import REASONS, NotAQuery, affinity, check_query, convert, schema_from_ddl
@@ -90,7 +93,7 @@ def test_qualified_types_columns_without_a_table():
 
 
 def test_every_rewrite_has_a_reason():
-    assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "text_to_number",
+    assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
                             "number_to_text", "bare_column", "comparison_cast"}
 
 
@@ -169,3 +172,27 @@ def test_comparison_casts(sql, expected):
                                  "SELECT n.i FROM n WHERE n.i IN (SELECT s.k FROM s)"])
 def test_no_cast_when_the_types_agree(sql):
     assert names(convert(sql, TYPES)) == []
+
+
+@pytest.mark.parametrize("value", [
+    "julianday('2020-01-02')", "julianday('2020-01-02 18:30:00')", "julianday('1899-12-31') - julianday('2001-03-01')",
+    "datetime('2020-01-02')", "datetime('2020-01-02 03:04:05')", "julianday('not a date')", "julianday(NULL)",
+    "datetime('2020-05-01') - datetime('1990-06-01')",  # SQLite subtracts the years
+])
+def test_date_functions_give_sqlites_value(value):
+    sql = f"SELECT {value}"
+    c = convert(sql, {"t": {"a": "TEXT"}})
+    assert "date_function" in names(c)
+    expected = sqlite3.connect(":memory:").execute(sql).fetchone()[0]
+    got = duckdb.sql(c.sql).fetchall()[0][0]
+    assert got == expected if isinstance(expected, (str, type(None))) else abs(got - expected) < 1e-6
+
+
+@pytest.mark.parametrize("value", ["julianday('now')", "julianday()", "julianday(datetime('now'))", "julianday(datetime())"])
+def test_now_is_utc(value):
+    expected = sqlite3.connect(":memory:").execute("SELECT julianday('now')").fetchone()[0]
+    assert abs(duckdb.sql(convert(f"SELECT {value}").sql).fetchall()[0][0] - expected) < 0.001  # about a minute
+
+
+def test_date_modifiers_are_left_alone():
+    assert names(convert("SELECT datetime(a, '+1 day') FROM t")) == []
