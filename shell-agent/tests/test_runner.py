@@ -2,10 +2,10 @@ from shell_agent.runner import attempt
 from shell_agent.sandbox import Limits
 from shell_agent.tasks import SECRET_PATH, Task
 
-TASK = Task(id="t", family="f", instruction="", allowed=("out.txt", "gone.txt", "run.sh"), solution="",
-            files={"a/b/c.txt": "c\n", "gone.txt": "x", "run.sh": "echo hi\n"}, setup="mkdir made && echo m > made/m",
-            expect={"out.txt": "ok\n"}, absent=("gone.txt",), executable=("run.sh",))
-SOLUTION = "echo ok > out.txt; rm gone.txt; chmod +x run.sh"
+TASK = Task(id="t", family="f", instruction="", allowed=("out.txt", "gone.txt", "run.sh", "lock.txt"), solution="",
+            files={"a/b/c.txt": "c\n", "gone.txt": "x", "run.sh": "echo hi\n", "lock.txt": ""}, setup="mkdir made && echo m > made/m",
+            expect={"out.txt": "ok\n"}, absent=("gone.txt",), executable=("run.sh",), readonly=("lock.txt",))
+SOLUTION = "echo ok > out.txt; rm gone.txt; chmod +x run.sh; chmod a-w lock.txt"
 
 
 def test_the_start_is_as_described():

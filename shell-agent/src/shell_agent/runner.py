@@ -41,7 +41,8 @@ def is_done(task: Task, state: State) -> bool:
 
     return (all(p in state and state[p][0] == "file" and state[p][2] == content(text) for p, text in task.expect.items())
             and not any(p in state for p in task.absent)
-            and all(p in state and state[p][1] & 0o100 for p in task.executable))
+            and all(p in state and state[p][1] & 0o100 for p in task.executable)
+            and all(p in state and not state[p][1] & 0o222 for p in task.readonly))
 
 
 def write_files(box: Sandbox, files: dict[str, str]) -> None:
