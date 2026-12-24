@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from text2sql.compare import query_table, results_match
-from text2sql.spider import copy_sqlite_to_duckdb, duckdb_schema, is_ordered, limit_tie
+from text2sql.spider import _q, copy_sqlite_to_duckdb, duckdb_schema, is_ordered, limit_tie
 
 from .convert import METHODS, Conversion, check_query, convert
 
@@ -36,6 +36,9 @@ VERDICTS = {
            "tie-breaking, which differs between the engines: the rows cannot be compared.",
     "tie_order": "The same rows, but rows that tie on the ORDER BY come back in a different order; "
                  "neither engine promises an order for them.",
+    "blank_text": "The rows differ only because of blank text in number columns. SQLite counts it as 0 in SUM and "
+                  "AVG and as larger than any number in comparisons; the DuckDB copy stores it as NULL, a missing "
+                  "value. With the blanks read as NULL, SQLite returns the same rows.",
     "different": "The DuckDB query returns different rows.",
     "duckdb_error": "The DuckDB query fails.",
     "sqlite_error": "The query fails in SQLite, so there is nothing to compare with.",
@@ -90,6 +93,41 @@ def run_sqlite(path: Path, sql: str, timeout_s: float = TIMEOUT_S,
     try:
         cur = con.execute(sql)
         return [d[0] for d in cur.description], cur.fetchmany(max_rows + 1)
+    finally:
+        con.close()
+
+
+def run_sqlite_without_blanks(path: Path, duck_schema: dict, sql: str, timeout_s: float = TIMEOUT_S,
+                              max_rows: int = MAX_ROWS) -> list[tuple] | None:
+    """The query's rows on a copy in memory where blank text is NULL in every column that DuckDB
+    stores as numbers, as the database copy has it. None if there is no such text, or the file is too
+    large to copy, or a constraint forbids the NULL."""
+    if path.stat().st_size > MAX_BYTES:
+        return None
+    con = sqlite3.connect(":memory:")
+    con.text_factory = lambda b: b.decode("utf-8", errors="replace")
+    try:
+        src = _connect(path)
+        try:
+            src.backup(con)
+        finally:
+            src.close()
+        for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'").fetchall():
+            con.execute(f"DROP TRIGGER {_q(name)}")  # they would run on the updates below
+        changed = 0
+        for table, columns in duck_schema.items():
+            for column, kind in columns.items():
+                if kind in ("BIGINT", "DOUBLE"):
+                    changed += con.execute(
+                        f"UPDATE {_q(table)} SET {_q(column)} = NULL WHERE typeof({_q(column)}) = 'text' "
+                        f"AND trim({_q(column)}, char(9, 10, 11, 12, 13, 32)) = ''").rowcount
+        if not changed:
+            return None
+        deadline = time.monotonic() + timeout_s
+        con.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+        return con.execute(sql).fetchmany(max_rows + 1)
+    except sqlite3.Error:
+        return None
     finally:
         con.close()
 
@@ -162,7 +200,7 @@ def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIME
         return Check("too_many_rows", None)
     ordered, schema = is_ordered(sql), duckdb_schema(duck_path)
     check = None
-    tried = []
+    tried, answers = [], []
     for method in METHODS:
         conv = convert(sql, schema, method)
         tried.append(method)
@@ -180,7 +218,14 @@ def verify(sql: str, sqlite_path: Path, duck_path: Path, timeout_s: float = TIME
             return Check("same" if gold else "same_empty", conv, gold, pred, gold_cols, cols, tried=tried)
         if ordered and results_match(gold, pred, False) and not order_keys_unique(conv.sql, duck_path):
             return Check("tie_order", conv, gold, pred, gold_cols, cols, tried=tried)
+        answers.append((conv, cols, pred))
         if check is None or check.verdict == "duckdb_error":
             check = Check("different", conv, gold, pred, gold_cols, cols, first_difference(gold, pred))
+    if answers:
+        without = run_sqlite_without_blanks(sqlite_path, schema, sql, timeout_s, max_rows)
+        for conv, cols, pred in answers if without is not None else []:
+            if results_match(without, pred, ordered):
+                check = Check("blank_text", conv, gold, pred, gold_cols, cols, first_difference(gold, pred))
+                break
     check.tried = tried
     return check
