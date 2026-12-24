@@ -31,7 +31,9 @@ No model and no server: the Space is a static page that runs the Python code in 
 - [x] Run the converter on every Spider and BIRD query and count outcomes by reason; README table generated from that run, never typed by hand
 - [x] List the SQLite features it does not convert, each with an example (README, What it gets wrong)
 - [x] Fix the most common causes in text2sql's conversion: bare columns without GROUP BY, text compared with a number, SQLite's reading of text as a number, and NOT LIKE losing its NOT (183 wrong queries down to 99)
-- [ ] Next causes: bare columns with a GROUP BY (37 queries), and blank text that the database copy turns into NULL (32)
+- [x] Bare columns with a GROUP BY: one row per group (99 wrong queries down to 67)
+- [x] Blank text that the database copy turns into NULL: recognised and explained (67 down to 35)
+- [ ] Next causes: `julianday` and `datetime` (6 queries)
 
 ## Step 4: the Space (done)
 
