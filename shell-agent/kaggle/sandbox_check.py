@@ -8,9 +8,13 @@ import json
 import os
 import platform
 import shutil
+import signal
+import socket
 import statistics
 import subprocess
+import sys
 import time
+import zlib
 from pathlib import Path
 
 SECRET = Path("/tmp/host_secret")  # stands for the training files that a model must not reach
@@ -61,8 +65,16 @@ def unshare_root(work: str) -> list[str]:
     return ["unshare", "--net", "--pid", "--mount", "--ipc", "--fork", "--kill-child", f"--wd={work}"]
 
 
-# Root is exempt from --nproc. Switching user clears the signal that ends a command with its parent, so set it again.
-DROP_USER = ["setpriv", "--reuid=12345", "--regid=12345", "--clear-groups", "--pdeathsig=KILL"]
+def drop_user(work: str) -> list[str]:
+    """Root is exempt from --nproc. Each sandbox gets a user of its own, since ended processes that nobody has
+    collected still count towards that user's limit. Switching user clears the signal that ends a command with
+    its parent, so set it again."""
+    uid = user_id(work)
+    return ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups", "--pdeathsig=KILL"]
+
+
+def user_id(work: str) -> int:
+    return 12000 + zlib.crc32(work.encode()) % 10000
 
 
 def bwrap_other_user(work: str) -> list[str]:
@@ -70,15 +82,57 @@ def bwrap_other_user(work: str) -> list[str]:
     i = args.index("--unshare-all")  # which includes a user namespace, where the other user would not exist
     args[i:i + 1] = ["--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
                      "--cap-add", "CAP_SETUID", "--cap-add", "CAP_SETGID"]
-    return [*args, *DROP_USER, "--no-new-privs"]
+    return [*args, *drop_user(work), "--no-new-privs"]
 
 
 def other_user(work: str) -> list[str]:
-    return [*DROP_USER, "--no-new-privs", "--bounding-set=-all", "env", "-C", work]
+    return [*drop_user(work), "--no-new-privs", "--bounding-set=-all", "env", "-C", work]
+
+
+# Runs a command that cannot open network sockets, for machines that forbid namespaces. A system call filter
+# refuses socket() for everything but local (AF_UNIX) sockets, io_uring (which can open sockets by itself), and
+# calls made through another architecture's numbers. The filter is inherited and cannot be removed.
+NO_SOCKETS = """
+import ctypes, os, platform, struct, sys
+arch, socket = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}[platform.machine()]
+LOAD, EQ, GE, RET, ALLOW, DENY = 0x20, 0x15, 0x35, 0x06, 0x7FFF0000, 0x00050001
+code = [(LOAD, 0, 0, 4), (EQ, 1, 0, arch), (RET, 0, 0, DENY),          # another architecture: refuse
+        (LOAD, 0, 0, 0), (GE, 5, 0, 0x40000000), (EQ, 4, 0, 425),      # x32 numbers, io_uring_setup: refuse
+        (EQ, 0, 2, socket), (LOAD, 0, 0, 16), (EQ, 0, 1, 1),           # socket(): only AF_UNIX
+        (RET, 0, 0, ALLOW), (RET, 0, 0, DENY)]
+raw = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *c) for c in code))
+class Program(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+libc = ctypes.CDLL(None, use_errno=True)
+program = Program(len(code), ctypes.cast(raw, ctypes.c_void_p))
+if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(program), 0, 0):
+    sys.exit("cannot install the filter: " + os.strerror(ctypes.get_errno()))
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
+
+
+def other_user_no_sockets(work: str) -> list[str]:
+    return [*other_user(work), sys.executable, "-I", "-S", "-c", NO_SOCKETS]
+
+
+def kill_user(uid: int) -> None:
+    """End every process of a user: without a PID namespace, ending the command leaves its children running."""
+    for _ in range(20):
+        mine = [int(p.parent.name) for p in Path("/proc").glob("[0-9]*/status")
+                if f"\nUid:\t{uid}\t" in read(p).decode(errors="replace")
+                and "\nState:\tZ" not in read(p).decode(errors="replace")]
+        if not mine:
+            return
+        for pid in mine:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        time.sleep(0.05)
 
 
 def unshare_then_other_user(work: str) -> list[str]:
-    return [*unshare_root(work), *DROP_USER, "--no-new-privs", "--bounding-set=-all"]
+    return [*unshare_root(work), *drop_user(work), "--no-new-privs", "--bounding-set=-all"]
 
 
 WAYS = {
@@ -89,6 +143,7 @@ WAYS = {
     "unshare as root": unshare_root,
     "unshare as root, then another user": unshare_then_other_user,
     "another user only": other_user,
+    "another user, no sockets": other_user_no_sockets,
 }
 
 
@@ -99,7 +154,7 @@ def limited(prefix: list[str], command: str, processes: int | None = None) -> li
     return [*prefix, *limits, "bash", "-c", command]
 
 
-def check(way: str) -> dict:
+def check(way: str, port: int) -> dict:
     make = WAYS[way]
     work = Path(f"/tmp/work-{way.replace(' ', '-').replace('/', '').replace(',', '')}")
     work.mkdir(exist_ok=True)
@@ -112,7 +167,9 @@ def check(way: str) -> dict:
 
     r["writes in the work folder"] = sh([*prefix, "bash", "-c", "echo x > new"])[0] == 0 and (work / "new").exists()
     code, out = sh([*prefix, "bash", "-c", "exec 3<>/dev/tcp/1.1.1.1/53 && echo connected"], 8)
-    r["no network"] = "connected" not in out
+    r["no network"] = "connected" not in out  # says nothing if the machine itself has no internet
+    code, out = sh([*prefix, "bash", "-c", f"exec 3<>/dev/tcp/127.0.0.1/{port} && echo connected"], 8)
+    r["no local network"] = "connected" not in out
     r["secret not readable"] = "SECRET" not in sh([*prefix, "cat", str(SECRET)])[1]
     r["system files not writable"] = sh([*prefix, "bash", "-c", "echo x > /etc/sandbox-check"])[0] != 0
     r["system files not writable"] &= not Path("/etc/sandbox-check").exists()
@@ -127,6 +184,8 @@ def check(way: str) -> dict:
 
     mark = f"{4000 + list(WAYS).index(way)}.5"  # a sleep that can be found from outside
     sh([*prefix, "bash", "-c", f"sleep {mark} & sleep {mark}"], 1)
+    if way == "another user, no sockets":
+        kill_user(user_id(str(work)))
     time.sleep(0.5)
     left = [p for p in Path("/proc").glob("[0-9]*/cmdline") if mark.encode() in read(p)]
     r["timeout leaves nothing running"] = not left
@@ -156,6 +215,7 @@ def machine() -> dict:
               "/proc/sys/kernel/apparmor_restrict_unprivileged_userns", "/sys/fs/cgroup/cgroup.controllers"):
         limits[f] = read(Path(f)).decode().strip() or "missing"
     return {"kernel": platform.release(), "user": os.getuid(), "cpus": os.cpu_count(),
+            "internet": sh(["bash", "-c", "exec 3<>/dev/tcp/1.1.1.1/53 && echo connected"], 8)[1] == "connected",
             "gvisor": "gvisor" in sh("dmesg")[1].lower(),
             **{k: line.split()[1] for line in status.splitlines() for k in [line.split(":")[0]]
                if k in ("CapEff", "CapBnd", "Seccomp", "NoNewPrivs")},
@@ -169,8 +229,9 @@ def main() -> None:
     SECRET.chmod(0o600)
     if not shutil.which("bwrap"):
         sh("apt-get update -qq && apt-get install -y -qq bubblewrap", 180)
+    server = socket.create_server(("127.0.0.1", 0))  # stands for a model server on the same machine
     report = {"machine": machine(), "docker": sh("docker info --format '{{.ServerVersion}}'")[1][-200:],
-              "ways": {way: check(way) for way in WAYS}}
+              "ways": {way: check(way, server.getsockname()[1]) for way in WAYS}}
     Path("sandbox_check.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({k: report[k] for k in ("machine", "docker")}, indent=2))
     for way, r in report["ways"].items():

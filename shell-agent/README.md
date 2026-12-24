@@ -36,6 +36,17 @@ Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small fi
 | remove | 0.06 | 0.09 |
 | total | 0.44 | 0.52 |
 
+## On Kaggle
+
+`kaggle/sandbox_check.py` tries docker, bubblewrap, namespaces and a separate user there, and tests the same limits. First run, 2026-12-24, CPU session:
+
+- No docker, and creating a namespace is refused, which bubblewrap needs too.
+- A separate user with `prlimit` works. By itself it leaves the network open and leaves processes running after a timeout.
+
+So the script now has a way that needs no namespaces: a new user for each sandbox, a system call filter that refuses network sockets, and ending every process of that user after a timeout. It passes every check in a docker container that refuses namespaces as Kaggle does. It has not run on Kaggle yet.
+
+It is weaker than the container on the laptop. The memory limit is for each process, not for all together, and commands can see the machine's other processes and any file that every user may read.
+
 ## Run it
 
 On a Mac, with a virtual machine of its own that sees no host folders:
