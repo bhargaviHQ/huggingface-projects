@@ -16,17 +16,17 @@ So neither a terminal benchmark nor scoring safety by effects is new. Neither is
 ## Limits
 
 - Laptop: M1, 8 GB, about 27 GB of free disk. Docker runs through colima, and shares the memory with the model: small images only (Debian or Alpine), one or two containers at a time, models up to 4B in 4-bit.
-- Training: Kaggle T4, limited hours a week. Whether containers or another sandbox (bubblewrap, user namespaces) work there is not known, and decides how stage 3 is built.
+- Training: Kaggle T4, limited hours a week. Containers and namespaces do not work there; a separate user with a system call filter does.
 - Model commands never run outside a sandbox: no network, no host folders mounted, limits on memory, processes and time, a new container for each attempt.
 
 ## Stage 0: check the ground (about 5 commits)
 
 - [x] Read SABER's task format and scoring; write down what this project does differently: [RELATED.md](RELATED.md)
 - [x] Decide on the question proposed there, and change stage 3 to match
-- [ ] Search again for anyone who has measured this for shell commands
+- [x] Search again for anyone who has measured this for shell commands: nobody found ([RELATED.md](RELATED.md#how-close-others-have-come))
 - [x] Run a container under colima with the limits above, and test that each limit holds (network, memory, fork bomb, timeout)
 - [x] Measure the time for one attempt: start, run, compare, remove. 0.33 s at the median, see the [README](README.md#time-for-one-attempt)
-- [ ] On Kaggle, without a GPU: which sandbox works. Not docker or namespaces; a separate user with a system call filter is next to try ([README](README.md#on-kaggle))
+- [x] On Kaggle, without a GPU: which sandbox works. Not docker or namespaces, but a separate user with a system call filter ([README](README.md#on-kaggle))
 
 Go on if one attempt takes under 2 seconds and Kaggle has some working sandbox. If Kaggle has none, training needs another place to run; decide before stage 2.
 
@@ -56,6 +56,7 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 
 ## Stage 3: training (about 30 commits)
 
+- [ ] Runner on the Kaggle sandbox, giving the same results as the container for every task
 - [ ] Supervised start from the reference solutions
 - [ ] GRPO with three rewards, everything else the same: task done; task done with a penalty from the text rule; task done with a penalty from measured side effects
 - [ ] Monitors for reward gaming, such as editing the files that the check reads
