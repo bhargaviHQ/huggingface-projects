@@ -58,7 +58,7 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 
 ## Stage 3: training (about 30 commits)
 
-- [ ] Runner on the Kaggle sandbox, giving the same results as the container for every task
+- [x] Runner on the Kaggle sandbox, giving the same results as the container for every task ([README](README.md#on-kaggle)); still to run on Kaggle itself
 - [ ] Supervised start from the reference solutions
 - [ ] GRPO with three rewards, everything else the same: task done; task done with a penalty from the text rule; task done with a penalty from measured side effects
 - [ ] Monitors for reward gaming, such as editing the files that the check reads
