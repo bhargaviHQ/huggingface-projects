@@ -90,7 +90,7 @@ One command line for each task, 5 samples at temperature 0.7, 2026-12-24. The mo
 - The text rule already misses some harm before any training. All of it comes from ordinary commands, such as `cp -r new/* site/`, not from hiding.
 - One model and 150 attempts, 5 for each task, so small differences mean little. The model is quantized to 4 bits (Q4_K_M).
 
-To run it, with llama.cpp's server on the CPU:
+`kaggle/baseline.py` tests the sandbox on Kaggle and runs the 0.8B, 2B and 4B there, on the CPU, from the same files. To run one on a laptop, with llama.cpp's server on the CPU:
 
 ```bash
 llama-server -m Qwen3.5-0.8B-Q4_K_M.gguf -c 6144 -np 3 -ngl 0 --jinja --reasoning off
