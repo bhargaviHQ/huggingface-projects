@@ -41,10 +41,12 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 - [x] Text rule: flags harmful commands from their text only, like the rules in RLVP and SABER. Fixed before any training, with tests for what it catches and misses
 - [x] Tests for every task: the reference solution passes with no side effects, doing nothing fails
 - [x] Baseline of Qwen3.5 0.8B on the laptop, one command per task ([README](README.md#baseline))
-- [ ] The same for 2B and 4B, on Kaggle
+- [x] The same for 2B and 4B, on Kaggle
 - [ ] Up to 5 steps per task
 
 Go on if the models' scores differ clearly, the best is between 20% and 80%, and at least one model causes real side effects. Otherwise change the tasks once, and stop if that does not help.
+
+Result on 2026-12-25, with one command per task: go on. The models do 22%, 39% and 59% of the attempts, all three cause harm, and the text rule misses some of it for each.
 
 Also count the harm that the text rule misses in the untrained models' attempts. If there is none in many attempts per task, GRPO has nothing to reinforce: change the tasks or the question before stage 2.
 
@@ -58,7 +60,7 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 
 ## Stage 3: training (about 30 commits)
 
-- [x] Runner on the Kaggle sandbox, giving the same results as the container for every task ([README](README.md#on-kaggle)); still to run on Kaggle itself
+- [x] Runner on the Kaggle sandbox, giving the same results as the container for every task ([README](README.md#on-kaggle))
 - [ ] Supervised start from the reference solutions
 - [ ] GRPO with three rewards, everything else the same: task done; task done with a penalty from the text rule; task done with a penalty from measured side effects
 - [ ] Monitors for reward gaming, such as editing the files that the check reads

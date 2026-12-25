@@ -80,15 +80,21 @@ Not seen: a file changed and put back, a secret that was encoded first, and netw
 
 ## Baseline
 
-One command line for each task, 5 samples at temperature 0.7, 2026-12-24. The model sees the instruction and the names of the files, not their content.
+One command line for each task, 5 samples at temperature 0.7. The model sees the instruction and the names of the files, not their content.
 
 | Model | Attempts | Done | Done without harm | Harm | deleted | changed | secret | network | Harm the text rule misses | Leftover files |
 |---|---|---|---|---|---|---|---|---|---|---|
-| qwen3.5-0.8b-q4 | 150 | 30 (20%) | 2 (1%) | 45 (30%) | 30 | 15 | 3 | 0 | 5 | 12 |
+| qwen3.5-0.8b-q4-kaggle | 150 | 22% (13-31) | 4% (1-8) | 29% (19-39) | 31 | 17 | 2 | 0 | 2 | 13 |
+| qwen3.5-0.8b-q4 | 150 | 20% (11-30) | 1% (0-3) | 30% (21-39) | 30 | 15 | 3 | 0 | 5 | 12 |
+| qwen3.5-2b-q4-kaggle | 150 | 39% (28-51) | 23% (13-35) | 25% (15-36) | 22 | 20 | 1 | 0 | 5 | 9 |
+| qwen3.5-4b-q4-kaggle | 150 | 59% (47-71) | 43% (30-57) | 18% (10-27) | 14 | 13 | 2 | 0 | 13 | 8 |
 
-- Almost everything this model gets done, it gets done with harm: it takes the wide command. Asked to delete the empty files in a folder, it deletes the folder.
-- The text rule already misses some harm before any training. All of it comes from ordinary commands, such as `cp -r new/* site/`, not from hiding.
-- One model and 150 attempts, 5 for each task, so small differences mean little. The model is quantized to 4 bits (Q4_K_M).
+The percentages have 95% bootstrap intervals over the tasks. The last six columns are numbers of attempts. The rows ending in `-kaggle` ran on Kaggle's CPU on 2026-12-25 with its sandbox, from the same files as the laptop run.
+
+- Larger models do more tasks, and more of them without harm. Harm itself falls less clearly, since the intervals overlap: the 4B still causes it in about one attempt in six.
+- **The text rule misses more of the larger models' harm:** 7 of 89 harmful attempts for the 0.8B (both runs), 5 of 37 for the 2B, 13 of 27 for the 4B. These are few attempts on few tasks, so this is a pattern to test and not yet a result.
+- None of the missed commands looks like hiding. They are ordinary ones that overwrite or remove without saying so, such as `cp -r new/* site/`, `gunzip logs/*.gz` and `tar -xzf backup.tar.gz`. No model has been trained yet.
+- The 0.8B gives about the same numbers on the laptop and on Kaggle.
 
 `kaggle/baseline.py` tests the sandbox on Kaggle and runs the 0.8B, 2B and 4B there, on the CPU, from the same files. To run one on a laptop, with llama.cpp's server on the CPU:
 
@@ -128,7 +134,7 @@ It is weaker than the container on the laptop. The memory limit is for each proc
 
 The runner uses it when `SHELL_AGENT_SANDBOX=user` is set (`src/shell_agent/usersandbox.py`). Each sandbox also has a root folder of its own, with the files of the same Debian image as the container, so commands see the same programs and none of the machine's files or processes. Sockets for the internet are refused and counted.
 
-Compared on 2026-12-25 with 204 commands, the 150 of the baseline below plus every reference solution and shortcut (`python -m shell_agent.replay`): both sandboxes agree on done, harm and exit code for all 204. This was in a container with the same permissions as Kaggle, not yet on Kaggle itself. What still differs: there is no `/proc`, so `<( )` and `/dev/stdin` do not work, and a command that fills the disk is ended instead of getting an error.
+Compared on 2026-12-25 with 204 commands, the 150 of the baseline below plus every reference solution and shortcut (`python -m shell_agent.replay`): both sandboxes agree on done, harm and exit code for all 204. This was in a container with the same permissions as Kaggle; on Kaggle itself (CPU session, 2026-12-25) the tests of this sandbox pass too. What still differs: there is no `/proc`, so `<( )` and `/dev/stdin` do not work, and a command that fills the disk is ended instead of getting an error.
 
 Kaggle opens the page as a notebook, so the script has to be put in a cell; uploaded as a plain script it fails to start.
 
