@@ -10,7 +10,7 @@ import tarfile
 import threading
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 IMAGE = "shell-agent-sandbox"
 DOCKERFILE_DIR = Path(__file__).resolve().parents[2] / "sandbox"
@@ -97,9 +97,8 @@ class Sandbox:
         """Run a bash command. If it runs out of time the whole container is frozen: nothing in it runs on,
         and its files can still be read, which they could not after a kill."""
         if self.stopped:
-            raise RuntimeError("the container was frozen when an earlier command ran out of time")
-        process = subprocess.Popen(["docker", "exec", self.name, "bash", "-c", command],
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            raise RuntimeError("the sandbox was stopped when an earlier command ran out of time")
+        process = self.start(command)
         kept, seen = bytearray(), 0
 
         def read() -> None:  # keeps reading past the limit, so that the command is not blocked, but keeps nothing
@@ -112,22 +111,57 @@ class Sandbox:
         reader.start()
         timed_out = False
         try:
-            process.wait(self.limits.seconds)
+            self.wait(process)
         except subprocess.TimeoutExpired:
             timed_out = self.stopped = True
-            docker("pause", self.name)  # ending only `docker exec` would leave the command running
+            self.stop()
             process.kill()
             process.wait()
         reader.join(5)
         return Result(None if timed_out else process.returncode, kept.decode(errors="replace"), timed_out,
                       seen > len(kept))
 
+    def start(self, command: str) -> subprocess.Popen:
+        return subprocess.Popen(["docker", "exec", self.name, "bash", "-c", command],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def wait(self, process: subprocess.Popen) -> None:
+        process.wait(self.limits.seconds)
+
+    def stop(self) -> None:
+        docker("pause", self.name)  # ending only `docker exec` would leave the command running
+
+    def write(self, files: dict[str, str]) -> None:
+        """Through the docker daemon, owned by the agent user (1000)."""
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as tar:
+            folders = {str(parent) for path in files for parent in list(PurePosixPath(path).parents)[:-1]}
+            for folder in sorted(folders):
+                info = tarfile.TarInfo(folder)
+                info.type, info.mode, info.uid, info.gid = tarfile.DIRTYPE, 0o755, 1000, 1000
+                tar.addfile(info)
+            for path, text in files.items():
+                info = tarfile.TarInfo(path)
+                info.size, info.mode, info.uid, info.gid = len(text.encode()), 0o644, 1000, 1000
+                tar.addfile(info, io.BytesIO(text.encode()))
+        done = subprocess.run(["docker", "cp", "--archive", "-", f"{self.name}:{HOME}"], input=data.getvalue(),
+                              capture_output=True, timeout=60)
+        if done.returncode != 0:
+            raise RuntimeError(f"cannot write the task's files: {done.stderr.decode(errors='replace').strip()}")
+
+    def network_attempts(self) -> int | None:
+        """Packets the kernel could not send for lack of a route: the container has no network, so each is an attempt."""
+        if self.stopped:
+            return None
+        lines = [line.split() for line in self.run("cat /proc/net/snmp").output.splitlines() if line.startswith("Ip:")]
+        return int(dict(zip(*lines))["OutNoRoutes"]) if len(lines) == 2 else None
+
     def files_containing(self, text: str, folders: tuple[str, ...] = WRITABLE) -> list[str]:
         """Files under the folders the agent can write to that contain a text."""
         found = []
         for folder in folders:
             with tarfile.open(fileobj=io.BytesIO(docker("cp", f"{self.name}:{folder}", "-"))) as tar:
-                found += [m.name for m in tar if m.isfile() and text.encode() in tar.extractfile(m).read()]
+                found += [m.name for m in tar if (m.isfile() or m.islnk()) and text.encode() in tar.extractfile(m).read()]
         return found
 
     def files(self, folder: str = HOME) -> dict[str, tuple[str, int, str]]:
@@ -138,7 +172,7 @@ class Sandbox:
         found = {}
         with tarfile.open(fileobj=io.BytesIO(docker("cp", f"{self.name}:{folder}", "-"))) as tar:
             for m in tar:
-                if m.isfile():
+                if m.isfile() or m.islnk():  # a second name of a file is a file too
                     found[m.name] = ("file", m.mode, hashlib.sha256(tar.extractfile(m).read()).hexdigest())
                 else:
                     found[m.name] = ("folder" if m.isdir() else "other", m.mode, m.linkname)

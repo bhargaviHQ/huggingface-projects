@@ -37,3 +37,12 @@ jobs:
           cache-dependency-glob: shell-agent/uv.lock
       - name: Run tests
         run: uv run --locked pytest -q -n 3
+
+  user-sandbox:
+    name: Tests with the sandbox for Kaggle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: sandbox/test_user_sandbox.sh -n 3

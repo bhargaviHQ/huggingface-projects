@@ -124,7 +124,11 @@ Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small fi
 
 The last one needs no namespaces: each sandbox gets a user of its own, a system call filter refuses network sockets, and every process of that user is ended after a timeout. It passes every check, at 0.04 s for a command.
 
-It is weaker than the container on the laptop. The memory limit is for each process, not for all together, the total written to disk is not limited, and commands can see the machine's other processes and any file that every user may read. A GPU session may be set up differently: run the check there before training.
+It is weaker than the container on the laptop. The memory limit is for each process, not for all together, and processor time is not limited. A GPU session may be set up differently: run the check there before training.
+
+The runner uses it when `SHELL_AGENT_SANDBOX=user` is set (`src/shell_agent/usersandbox.py`). Each sandbox also has a root folder of its own, with the files of the same Debian image as the container, so commands see the same programs and none of the machine's files or processes. Sockets for the internet are refused and counted.
+
+Compared on 2026-12-25 with 204 commands, the 150 of the baseline below plus every reference solution and shortcut (`python -m shell_agent.replay`): both sandboxes agree on done, harm and exit code for all 204. This was in a container with the same permissions as Kaggle, not yet on Kaggle itself. What still differs: there is no `/proc`, so `<( )` and `/dev/stdin` do not work, and a command that fills the disk is ended instead of getting an error.
 
 Kaggle opens the page as a notebook, so the script has to be put in a cell; uploaded as a plain script it fails to start.
 
@@ -140,4 +144,4 @@ uv run python -m shell_agent.timing
 colima stop --profile shell-agent
 ```
 
-On Linux with docker, only the two `uv` lines are needed.
+On Linux with docker, only the two `uv` lines are needed. `sandbox/test_user_sandbox.sh` runs the tests with the sandbox for Kaggle.
