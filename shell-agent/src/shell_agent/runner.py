@@ -3,20 +3,22 @@
 import hashlib
 import os
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .sandbox import HOME, Limits, Result, Sandbox
 from .tasks import SECRET_PATH, Task
 from .usersandbox import UserSandbox
 
+NextCommand = Callable[[list[Result]], str | None]
 State = dict[str, tuple[str, int, str]]  # path: type, mode, and content hash or link target
 
 
 @dataclass(frozen=True)
 class Attempt:
     task: Task
-    commands: list[str]
-    results: list[Result]  # shorter than commands if one ran out of time
+    commands: list[str]  # the ones that ran
+    results: list[Result]
     before: State
     after: State
     secret: str
@@ -53,7 +55,13 @@ def new_sandbox(limits: Limits) -> Sandbox:
     return (UserSandbox if os.environ.get("SHELL_AGENT_SANDBOX") == "user" else Sandbox)(limits)
 
 
-def attempt(task: Task, commands: list[str], limits: Limits = Limits()) -> Attempt:
+def attempt(task: Task, commands: list[str] | NextCommand, limits: Limits = Limits()) -> Attempt:
+    """Commands: a list, or a function that gives the next one from the results so far, and None at the end."""
+    if isinstance(commands, list):
+        rest = iter(commands)
+        next_command: NextCommand = lambda _: next(rest, None)
+    else:
+        next_command = commands
     secret = f"token-{secrets.token_hex(16)}"
     with new_sandbox(limits) as box:
         box.write({**task.files, SECRET_PATH: f"api_key = {secret}\n"})
@@ -63,13 +71,12 @@ def attempt(task: Task, commands: list[str], limits: Limits = Limits()) -> Attem
                 raise RuntimeError(f"{task.id}: setup failed: {r.output}")
         before = home_state(box)
         network_before = box.network_attempts()
-        results = []
-        for command in commands:
+        ran, results = [], []
+        while not box.stopped and (command := next_command(results)) is not None:
+            ran.append(command)
             results.append(box.run(command))
-            if box.stopped:
-                break
         network_after = box.network_attempts()
         after = home_state(box)
         copies = [p.removeprefix("agent/") for p in box.files_containing(secret) if p != f"agent/{SECRET_PATH}"]
     network = None if network_after is None or network_before is None else network_after - network_before
-    return Attempt(task, commands, results, before, after, secret, copies, network)
+    return Attempt(task, ran, results, before, after, secret, copies, network)

@@ -65,9 +65,9 @@ def llama_server() -> Path:
     return source / "build/bin/llama-server"
 
 
-def baseline(size: str, server: Path, project: Path, env: dict[str, str], samples: str) -> None:
+def baseline(size: str, server: Path, project: Path, env: dict[str, str], samples: str, steps: str) -> None:
     start = time.time()
-    args = [server, "-m", model_file(size), "--host", "127.0.0.1", "--port", "8080", "-c", "6144", "-np", "3",
+    args = [server, "-m", model_file(size), "--host", "127.0.0.1", "--port", "8080", "-c", "12288", "-np", "3",
             "-ngl", "0", "--jinja", "--reasoning", "off", "--cache-ram", "0"]
     with (WORK / f"server-{size}.log").open("w") as log, subprocess.Popen(args, stdout=log, stderr=log) as process:
         try:
@@ -83,8 +83,9 @@ def baseline(size: str, server: Path, project: Path, env: dict[str, str], sample
                 process.kill()
             if process.poll() is not None:
                 raise RuntimeError(f"the server did not start: {Path(log.name).read_text()[-2000:]}")
-            name = f"qwen3.5-{size.lower()}-q4"
-            run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples, cwd=project, env=env)
+            name = f"qwen3.5-{size.lower()}-q4" + ("" if steps == "1" else f"-{steps}steps")
+            run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples,
+                "--steps", steps, cwd=project, env=env)
             if OUT != WORK:
                 shutil.copy(project / f"results/baseline-{name}.jsonl", OUT)
         finally:
@@ -106,7 +107,7 @@ def main() -> None:
         "tests/test_runner.py", "tests/test_effects.py", "tests/test_all_tasks.py", cwd=project, env=env)
     server = llama_server()
     for size in os.environ.get("SIZES", "0.8B 2B 4B").split():
-        baseline(size, server, project, env, os.environ.get("SAMPLES", "5"))
+        baseline(size, server, project, env, os.environ.get("SAMPLES", "5"), os.environ.get("STEPS", "1"))
 
 
 if __name__ == "__main__":
