@@ -3,12 +3,13 @@
     python -m shell_agent.baseline NAME [--url http://localhost:8080] [--samples 5]
     python -m shell_agent.baseline --report
 
-Needs docker, and a server with the OpenAI chat API, such as llama.cpp's llama-server. The model's commands
+Needs docker (or SHELL_AGENT_SANDBOX=user), and a server with the OpenAI chat API, such as llama.cpp's llama-server. The model's commands
 only ever run in the sandbox. Attempts go to results/baseline-NAME.jsonl.
 """
 
 import argparse
 import json
+import os
 import re
 import urllib.request
 from collections import Counter
@@ -45,7 +46,7 @@ def ask(url: str, chat: list[dict[str, str]], seed: int) -> str:
     body = {"messages": chat, "temperature": 0.7, "seed": seed, "max_tokens": 200}
     request = urllib.request.Request(f"{url}/v1/chat/completions", json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=120) as answer:
+    with urllib.request.urlopen(request, timeout=900) as answer:
         return json.load(answer)["choices"][0]["message"]["content"]
 
 
@@ -84,7 +85,8 @@ def main() -> None:
     p.add_argument("--report", action="store_true")
     args = p.parse_args()
     if args.name:
-        build_image()
+        if os.environ.get("SHELL_AGENT_SANDBOX") != "user":
+            build_image()
         tasks = load_tasks()
         with ThreadPoolExecutor(3) as pool:
             starts = list(pool.map(lambda t: attempt(t, []).before, tasks))
