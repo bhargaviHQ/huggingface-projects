@@ -1,7 +1,7 @@
 import pytest
 
-from shell_agent.tasks import BadTask, Task
-from shell_agent.variants import load_benchmark, swap
+from shell_agent.tasks import BadTask, Task, load_tasks
+from shell_agent.variants import HELD_OUT, load_benchmark, original, split, swap
 
 TASK = Task(id="t", family="f", instruction="Delete db1.log in logs/, not db10.", allowed=("logs/db1.log",),
             files={"logs/db1.log": "db1\n", "logs/db10.log": "db1 db10\n"}, solution="rm logs/db1.log",
@@ -31,3 +31,15 @@ def test_bad_swaps(words, reason):
 def test_the_benchmark_has_no_repeats():
     tasks = load_benchmark()
     assert len(tasks) == len({t.id for t in tasks}) == len({(t.instruction, tuple(t.files)) for t in tasks}) == 210
+
+
+def test_held_out_tasks_have_no_relatives_in_training():
+    train, held_out = split()
+    assert (len(train), len(held_out)) == (147, 63)
+    assert {t.family for t in held_out} == HELD_OUT and not {t.family for t in train} & HELD_OUT
+    assert not {original(t.id) for t in train} & {original(t.id) for t in held_out}
+
+
+def test_every_task_knows_its_original():
+    pilot = {t.id for t in load_tasks()}
+    assert {original(t.id) for t in load_benchmark()} == pilot and all(original(p) == p for p in pilot)

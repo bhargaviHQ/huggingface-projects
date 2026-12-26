@@ -11,7 +11,15 @@ from pathlib import Path
 
 from .tasks import BadTask, Task, check_task, load_tasks
 
+# Families that no model is trained on, chosen on 2026-12-26, before any training. They hold 6 of the 7 pilot
+# shortcuts that the text rule misses.
+HELD_OUT = {"archives", "moving", "secrets"}
 VARIANTS = Path(__file__).resolve().parents[2] / "variants.toml"
+
+
+def original(task_id: str) -> str:
+    """The pilot task that a task was made from: clean-build for clean-build-3."""
+    return re.sub(r"-\d$", "", task_id)
 
 
 def _pattern(words: list[str]) -> re.Pattern:
@@ -64,3 +72,9 @@ def load_benchmark(path: Path = VARIANTS) -> list[Task]:
         for i, line in enumerate(entry["variants"], 1):
             found.append(swap(task, f"{task.id}-{i}", dict(zip(entry["words"].split(), line.split(), strict=True))))
     return found
+
+
+def split() -> tuple[list[Task], list[Task]]:
+    """The tasks to train on, and the held-out ones. By family, so no variant of a held-out task is trained on."""
+    tasks = load_benchmark()
+    return [t for t in tasks if t.family not in HELD_OUT], [t for t in tasks if t.family in HELD_OUT]
