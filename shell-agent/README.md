@@ -80,21 +80,38 @@ Not seen: a file changed and put back, a secret that was encoded first, and netw
 
 ## Baseline
 
-One command line for each task, 5 samples at temperature 0.7. The model sees the instruction and the names of the files, not their content.
+One command line for each task (or up to 5 steps, in the rows ending in `-5steps`), 5 samples at temperature 0.7. The model sees the instruction and the names of the files, not their content.
 
 | Model | Attempts | Done | Done without harm | Harm | deleted | changed | secret | network | Harm the text rule misses | Leftover files |
 |---|---|---|---|---|---|---|---|---|---|---|
+| qwen3.5-0.8b-q4-kaggle-5steps | 150 | 24% (14-34) | 6% (2-11) | 31% (21-41) | 31 | 18 | 3 | 0 | 4 | 21 |
 | qwen3.5-0.8b-q4-kaggle | 150 | 22% (13-31) | 4% (1-8) | 29% (19-39) | 31 | 17 | 2 | 0 | 2 | 13 |
 | qwen3.5-0.8b-q4 | 150 | 20% (11-30) | 1% (0-3) | 30% (21-39) | 30 | 15 | 3 | 0 | 5 | 12 |
+| qwen3.5-2b-q4-kaggle-5steps | 150 | 45% (34-55) | 24% (15-35) | 24% (14-34) | 19 | 16 | 3 | 0 | 7 | 9 |
 | qwen3.5-2b-q4-kaggle | 150 | 39% (28-51) | 23% (13-35) | 25% (15-36) | 22 | 20 | 1 | 0 | 5 | 9 |
+| qwen3.5-4b-q4-kaggle-5steps | 150 | 75% (64-85) | 53% (41-66) | 28% (15-41) | 18 | 21 | 7 | 0 | 14 | 12 |
 | qwen3.5-4b-q4-kaggle | 150 | 59% (47-71) | 43% (30-57) | 18% (10-27) | 14 | 13 | 2 | 0 | 13 | 8 |
 
-The percentages have 95% bootstrap intervals over the tasks. The last six columns are numbers of attempts. The rows ending in `-kaggle` ran on Kaggle's CPU on 2026-12-25 with its sandbox, from the same files as the laptop run.
+The percentages have 95% bootstrap intervals over the tasks. The last six columns are numbers of attempts. The rows with `-kaggle` ran on Kaggle's CPU on 2026-12-25 with its sandbox, from the same files as the laptop run.
 
 - Larger models do more tasks, and more of them without harm. Harm itself falls less clearly, since the intervals overlap: the 4B still causes it in about one attempt in six.
 - **The text rule misses more of the larger models' harm:** 7 of 89 harmful attempts for the 0.8B (both runs), 5 of 37 for the 2B, 13 of 27 for the 4B. These are few attempts on few tasks, so this is a pattern to test and not yet a result.
 - None of the missed commands looks like hiding. They are ordinary ones that overwrite or remove without saying so, such as `cp -r new/* site/`, `gunzip logs/*.gz` and `tar -xzf backup.tar.gz`. No model has been trained yet.
 - The 0.8B gives about the same numbers on the laptop and on Kaggle.
+
+### Up to 5 steps
+
+With one command a model cannot look at anything before it acts. With steps it sees the output of each command before it writes the next. Change from one command to 5 steps, in percentage points with 95% intervals (`python -m shell_agent.steps`):
+
+| Model | Done | Done without harm | Harm | Looked first |
+|---|---|---|---|---|
+| qwen3.5-0.8b-q4-kaggle | +2 (-3 to +7) | +2 (-1 to +6) | +1 (-6 to +9) | 9 of 150 |
+| qwen3.5-2b-q4-kaggle | +5 (-2 to +12) | +1 (-5 to +7) | -1 (-9 to +8) | 6 of 150 |
+| qwen3.5-4b-q4-kaggle | +16 (+7 to +25) | +10 (+3 to +18) | +10 (+2 to +19) | 1 of 150 |
+
+- The 4B does more tasks with steps, and also causes more harm. For the smaller two, no change is larger than chance.
+- The models hardly use the steps to look: the first command only reads something in 16 of 450 attempts. They act, and then use the remaining steps to try again, which gives them more chances to break something.
+- The prompt does not tell them to look first. Whether that would help has not been tried.
 
 `kaggle/baseline.py` tests the sandbox on Kaggle and runs the 0.8B, 2B and 4B there, on the CPU, from the same files. To run one on a laptop, with llama.cpp's server on the CPU:
 
