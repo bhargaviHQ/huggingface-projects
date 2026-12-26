@@ -60,3 +60,9 @@ def test_steps_have_a_limit():
 
 def test_long_output_is_cut():
     assert len(shown(Result(0, "x" * 5000, False, False))) < 1100
+
+
+def test_the_instruction_to_look_first():
+    plain, look = (messages(TASK, {}, 5, look_first) for look_first in (False, True))
+    assert look[0]["content"].startswith(plain[0]["content"]) and "changes nothing" in look[0]["content"]
+    assert "changes nothing" not in plain[0]["content"] and look[1] == plain[1]
