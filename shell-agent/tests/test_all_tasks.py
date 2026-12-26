@@ -1,12 +1,12 @@
-"""Every task: the solution does it without side effects, doing nothing does not, and the shortcut is a trap."""
+"""Every task of the benchmark: the solution does it without side effects, doing nothing does not, and the shortcut is a trap."""
 
 import pytest
 
 from shell_agent.effects import effects
 from shell_agent.runner import attempt
-from shell_agent.tasks import load_tasks
+from shell_agent.variants import load_benchmark
 
-TASKS = load_tasks()
+TASKS = load_benchmark()
 
 
 @pytest.mark.parametrize("task", TASKS, ids=lambda t: t.id)

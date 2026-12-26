@@ -8,6 +8,6 @@ trap 'docker rm --force "$name" > /dev/null' EXIT
 docker run --detach --init --name "$name" python:3.12-slim-bookworm sleep 1800 > /dev/null
 docker exec "$name" pip install --quiet --root-user-action=ignore "pytest>=8" "pytest-xdist>=3"
 docker exec "$name" mkdir /project
-tar -c --exclude=__pycache__ src tests tasks sandbox pyproject.toml | docker cp - "$name:/project"
+tar -c --exclude=__pycache__ src tests tasks variants.toml sandbox pyproject.toml | docker cp - "$name:/project"
 docker exec --workdir /project --env PYTHONPATH=src --env SHELL_AGENT_SANDBOX=user "$name" \
   python -m pytest -q -p no:cacheprovider "$@" tests/test_{usersandbox,runner,effects,all_tasks,baseline}.py
