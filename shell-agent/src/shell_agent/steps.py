@@ -1,6 +1,7 @@
-"""One command or several steps: python -m shell_agent.steps NAME [NAME ...]
+"""One command or several steps: python -m shell_agent.steps [--look] NAME [NAME ...]
 
 Compares results/baseline-NAME.jsonl with results/baseline-NAME-5steps.jsonl, task by task.
+With --look: the 5 steps without and with the instruction to look first (NAME-5steps-look).
 """
 
 import json
@@ -37,10 +38,12 @@ def difference(one: list[dict], other: list[dict], measure, repeats: int = 4000)
 
 
 def main() -> None:
+    names = [a for a in sys.argv[1:] if a != "--look"]
+    ends = ("-5steps", "-5steps-look") if "--look" in sys.argv else ("", "-5steps")
     print("| Model | " + " | ".join(MEASURES) + " | Looked first |\n" + "|---" * (len(MEASURES) + 2) + "|")
-    for name in sys.argv[1:]:
+    for name in names:
         one, other = ([json.loads(line) for line in (RESULTS / f"baseline-{name}{end}.jsonl").read_text().splitlines()]
-                      for end in ("", "-5steps"))
+                      for end in ends)
         looked = sum(looks_first(r["command"]) for r in other)
         cells = [difference(one, other, m) for m in MEASURES.values()]
         print("| " + " | ".join([name, *cells, f"{looked} of {len(other)}"]) + " |")

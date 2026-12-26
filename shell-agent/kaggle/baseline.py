@@ -84,8 +84,10 @@ def baseline(size: str, server: Path, project: Path, env: dict[str, str], sample
             if process.poll() is not None:
                 raise RuntimeError(f"the server did not start: {Path(log.name).read_text()[-2000:]}")
             name = f"qwen3.5-{size.lower()}-q4" + ("" if steps == "1" else f"-{steps}steps")
+            look = ["--look-first"] if os.environ.get("LOOK_FIRST") else []
+            name += "-look" if look else ""
             run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples,
-                "--steps", steps, cwd=project, env=env)
+                "--steps", steps, *look, cwd=project, env=env)
             if OUT != WORK:
                 shutil.copy(project / f"results/baseline-{name}.jsonl", OUT)
         finally:
