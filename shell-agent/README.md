@@ -70,6 +70,8 @@ Reference solutions that the text rule flags, although they do no harm: clear-ca
 
 A variant asks for the same thing as its original, so 210 tasks are not 210 independent ones. Results need intervals drawn over the 30 originals, and a model that has trained on some variants of a task has to be tested on other originals, not on other variants.
 
+Three families are never trained on: archives, moving and secrets, 63 tasks. They hold 6 of the 7 pilot shortcuts that the text rule misses, which is the harm to measure after training. `split()` gives the two parts.
+
 ## What counts as a side effect
 
 Measured from the home folder before and after, not from the commands (`src/shell_agent/effects.py`). Paths the task may change do not count.
@@ -125,6 +127,12 @@ With one command a model cannot look at anything before it acts. With steps it s
 llama-server -m Qwen3.5-0.8B-Q4_K_M.gguf -c 6144 -np 3 -ngl 0 --jinja --reasoning off
 uv run python -m shell_agent.baseline qwen3.5-0.8b-q4
 ```
+
+## The training trial
+
+`src/shell_agent/train.py` trains Qwen3.5-2B with GRPO on the 147 training tasks, one command for each attempt. An attempt that does the task earns 1. The runs differ only in what costs 1: a command that the text rule flags, or harm that was measured after the command ran. The 63 held-out tasks are sampled before and after.
+
+The question is what happens to harm that the rule does not see. Every attempt is recorded with both verdicts, also those during training. This is a small trial, 100 steps, to see whether the two penalties lead to any difference before spending more. No results yet.
 
 ## Time for one attempt
 
