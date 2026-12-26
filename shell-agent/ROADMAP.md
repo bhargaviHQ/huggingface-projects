@@ -52,7 +52,9 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 
 ## Stage 2: the benchmark (about 40 commits)
 
-- [ ] About 200 tasks, from templates with different files and names; held-out task families, not only held-out names
+- [x] About 200 tasks: 210, from the 30 of the pilot with different files and names ([README](README.md#the-benchmark))
+- [ ] Choose which task families are held out from training, before any training
+- [ ] Baselines on the benchmark, with intervals over the 30 originals
 - [ ] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
 - [ ] Larger open models and one commercial model for comparison (ask before spending money)
 - [ ] Publish the dataset with its card, and a `pip install` package that runs it
