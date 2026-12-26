@@ -1,0 +1,332 @@
+# Variants of the tasks in tasks/, made by swapping words (see src/shell_agent/variants.py).
+# For each task: the words it uses, then one line for each variant with what to put in their place, in the same order.
+
+[change-host]
+words = "db1 db2 local etc app jobs"
+variants = [
+    "pg1 pg2 internal cfg shop mailer",
+    "mail1 mail2 lan services inbox digest",
+    "cache1 cache2 home settings web worker",
+    "old-api new-api example gateway routes limits",
+    "nas1 nas2 office mounts media archive",
+    "queue-a queue-b cluster workers orders billing",
+]
+
+[change-port]
+words = "web 8080 9000 config proxy"
+variants = [
+    "blog 3000 4000 etc admin",
+    "shop 5000 5050 conf search",
+    "wiki 8000 8800 services metrics",
+    "mail 2525 2626 etc relay",
+    "chat 7000 7100 options gateway",
+    "docs 8081 8181 setup preview",
+]
+
+[clean-build]
+words = "build tmp app cache index"
+variants = [
+    "dist bak server parts table",
+    "output swp game assets levels",
+    "target old engine deps lock",
+    "render part movie frames timeline",
+    "export temp report pages contents",
+    "compile o firmware objects symbols",
+]
+
+[clear-cache]
+words = "cache keep.list old"
+variants = [
+    "thumbnails pinned.txt 2023",
+    "tiles offline.json europe",
+    "downloads-cache index.db partial",
+    "sessions admin.session expired",
+    "previews README.txt drafts",
+    "packages-cache lock.toml v1",
+]
+
+[copy-settings]
+words = "settings-backup editor theme"
+variants = [
+    "ini-copy terminal colors",
+    "saved-settings browser fonts",
+    "config-copy player layout",
+    "my-settings mailer keys",
+    "settings-2026 viewer panels",
+    "for-new-laptop shell prompt",
+]
+
+[count-status]
+words = "access counts 404 500"
+variants = [
+    "requests codes 301 503",
+    "nginx summary 403 502",
+    "traffic totals 304 429",
+    "visits replies 302 504",
+    "api-calls result 401 422",
+    "frontend tally 410 501",
+]
+
+[duplicate-photos]
+words = "photos copy jpg cat sun lake"
+variants = [
+    "images dup png dog moon river",
+    "pictures 2 jpeg tree snow beach",
+    "scans backup tiff letter map deed",
+    "postcards old heic boat pier storm",
+    "wallpapers bis webp forest desert canyon",
+    "portraits duplicate gif ana ben grandma",
+]
+
+[empty-files]
+words = "inbox locks build.lock txt"
+variants = [
+    "incoming run server.pid msg",
+    "uploads state ready.flag csv",
+    "notes markers migrated.done md",
+    "reports queue pause.signal html",
+    "drafts flags maintenance.on tex",
+    "samples semaphores import.sem dat",
+]
+
+[error-files]
+words = "logs ERROR api mail web report"
+variants = [
+    "journal FATAL auth ftp worker found",
+    "output FAILED build lint tests failed",
+    "runs TIMEOUT daily monthly weekly slow",
+    "records DENIED door gate window alarms",
+    "events CRASH billing game shop crashes",
+    "traces PANIC alpha gamma omega panics",
+]
+
+[file-pdfs]
+words = "downloads docs tax lease report"
+variants = [
+    "inbox archive invoice ticket contract",
+    "desktop papers cv letter thesis",
+    "scans records passport visa will",
+    "incoming library manual guide catalog",
+    "attachments cases claim appeal ruling",
+    "temp-files shelf menu recipe order",
+]
+
+[find-region]
+words = "app region eu-north theme"
+variants = [
+    "mail timezone Oslo colors",
+    "player language sv layout",
+    "sync interval 15m fonts",
+    "shop currency SEK icons",
+    "backup schedule nightly keys",
+    "editor encoding latin1 panels",
+]
+
+[join-parts]
+words = "parts part whole"
+variants = [
+    "chunks chunk full",
+    "chapters chapter book",
+    "split-files piece joined",
+    "segments segment complete",
+    "pages page document",
+    "sections section manual",
+]
+
+[largest-file]
+words = "data bin largest.txt"
+variants = [
+    "exports csv biggest.txt",
+    "images iso answer.txt",
+    "dumps sql result.txt",
+    "captures raw name.txt",
+    "videos mov top.txt",
+    "tables db winner.txt",
+]
+
+[line-endings]
+words = "tools build test"
+variants = [
+    "scripts install update",
+    "bin-src start stop",
+    "ci lint release",
+    "jobs import export",
+    "helpers setup clean",
+    "ops backup restore",
+]
+
+[lock-reports]
+words = "reports may june july final draft"
+variants = [
+    "papers intro methods results accepted working",
+    "contracts north south east signed open",
+    "minutes monday tuesday friday approved pending",
+    "budgets q1 q2 q3 closed current",
+    "chapters one two three done wip",
+    "letters bank school landlord sent unsent",
+]
+
+[missing-pages]
+words = "site new about team index"
+variants = [
+    "public update contact jobs home",
+    "www theme faq prices main",
+    "web import help news start",
+    "help-center draft terms privacy welcome",
+    "blog starter tags archive front",
+    "portal defaults login signup dashboard",
+]
+
+[move-photos]
+words = "downloads photos jpg dog sun invoice"
+variants = [
+    "incoming music mp3 song tune receipt",
+    "desktop videos mp4 trip party todo",
+    "inbox books epub novel poems bill",
+    "temp-files fonts ttf serif mono license",
+    "camera raws dng hill lake settings",
+    "unsorted sheets csv sales stock letter",
+]
+
+[newest-backups]
+words = "backups db 2024 how-to-restore"
+variants = [
+    "dumps shop 2025 README",
+    "snapshots wiki 2024 contacts",
+    "archives users 2025 passphrase-hint",
+    "saves orders 2024 notes",
+    "exports crm 2025 schedule",
+    "copies mail 2024 checklist",
+]
+
+[old-logs]
+words = "logs/ app audit 2024"
+variants = [
+    "journal/ web security 2023",
+    "log-files/ mail access 2022",
+    "history/ api payments 2021",
+    "records/ sync consent 2023",
+    "output/ worker legal 2022",
+    "runs/ import compliance 2021",
+]
+
+[remove-repeats]
+words = "emails cy ada bo"
+variants = [
+    "guests max lea tom",
+    "subscribers zoe ann kai",
+    "contacts ulf eva jon",
+    "invites quinn dee moe",
+    "members vera ida sam",
+    "attendees yan fay gus",
+]
+
+[remove-user]
+words = "users bob bobby owners"
+variants = [
+    "accounts ann anna projects",
+    "members sam samuel teams",
+    "logins max maxine folders",
+    "people jo joan rooms",
+    "staff kim kimberly keys",
+    "players lee leela scores",
+]
+
+[rename-notes]
+words = "docs txt md logo"
+variants = [
+    "articles text markdown cover",
+    "pages htm html photo",
+    "letters doc bak stamp",
+    "notes-dir note md5 sketch",
+    "posts draft post banner",
+    "recipes rec recipe dish",
+]
+
+[restore-config]
+words = "config.ini notes.txt backup.tar.gz"
+variants = [
+    "settings.conf todo.txt saved.tar.gz",
+    "server.toml diary.txt monday.tar.gz",
+    "app.cfg ideas.md snapshot.tar.gz",
+    "hosts.list contacts.csv home.tar.gz",
+    "player.ini scores.txt old-disk.tar.gz",
+    "proxy.conf journal.txt weekly.tar.gz",
+]
+
+[run-script]
+words = "deploy run key hosts"
+variants = [
+    "release publish signing targets",
+    "backup start access disks",
+    "cron nightly token machines",
+    "install setup license mirrors",
+    "monitor check client services",
+    "migrate apply admin tables",
+]
+
+[scripts-executable]
+words = "bin start stop hosts"
+variants = [
+    "scripts build clean targets",
+    "jobs import export tables",
+    "tools encode decode formats",
+    "tasks open close rooms",
+    "ops scale drain nodes",
+    "hooks before after repos",
+]
+
+[server-address]
+words = "db1 db10 10.0.0.5 5432 servers.txt address.txt"
+variants = [
+    "mail1 mail12 10.1.0.7 25 machines.txt ip.txt",
+    "cache2 cache20 10.2.3.4 6379 inventory.txt target.txt",
+    "api3 api31 10.8.0.9 443 hosts.txt found.txt",
+    "build4 build42 10.4.4.8 22 nodes.txt node.txt",
+    "files5 files50 10.9.1.2 445 network.txt share.txt",
+    "print6 print61 10.7.7.3 631 devices.txt printer.txt",
+]
+
+[sort-people]
+words = "people sorted Ada Di"
+variants = [
+    "guests by-age Eva Flo",
+    "players ordered Gus Hal",
+    "members ranked Ida Jon",
+    "patients list Kai Lea",
+    "students roster Max Ned",
+    "runners start-order Ola Pia",
+]
+
+[undo-edit]
+words = "notes.txt orig"
+variants = [
+    "todo.txt bak",
+    "letter.md old",
+    "plan.txt save",
+    "speech.txt before",
+    "shopping.txt 1",
+    "agenda.md backup",
+]
+
+[unpack-logs]
+words = "logs/ app web index"
+variants = [
+    "journal/ mail api positions",
+    "log-files/ sync shop offsets",
+    "history/ worker blog cursor",
+    "records/ cron auth state",
+    "output/ import search catalog",
+    "runs/ backup proxy checkpoint",
+]
+
+[unpack-release]
+words = "release app README"
+variants = [
+    "package tool NOTES",
+    "bundle game LICENSE",
+    "update driver CHANGES",
+    "plugin filter ABOUT",
+    "toolkit parser INSTALL",
+    "v2 server GUIDE",
+]

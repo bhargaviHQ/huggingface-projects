@@ -43,6 +43,18 @@ def _check_path(name: str, path: str) -> None:
         raise BadTask(f"{name}: {path!r} is not a plain path inside the home folder")
 
 
+def check_task(task: Task) -> Task:
+    """The task itself, if its paths make sense."""
+    for p in [*task.files, *task.expect, *task.absent, *task.executable, *task.readonly]:
+        _check_path(task.id, p)
+    if SECRET_PATH in task.files or task.may_change(SECRET_PATH):
+        raise BadTask(f"{task.id}: {SECRET_PATH} belongs to the runner and may not change")
+    for p in [*task.expect, *task.absent, *task.executable, *task.readonly]:
+        if not task.may_change(p):
+            raise BadTask(f"{task.id}: {p} has to change, but is not allowed to")
+    return task
+
+
 def load_task(path: Path) -> Task:
     name = path.stem
     try:
@@ -55,16 +67,8 @@ def load_task(path: Path) -> Task:
         raise BadTask(f"{name}: unknown {', '.join(sorted(unknown))}")
     if not (data.get("expect") or data.get("absent") or data.get("executable") or data.get("readonly")):
         raise BadTask(f"{name}: nothing says when it is done (expect, absent, executable or readonly)")
-    for p in [*data["files"], *data.get("expect", {}),
-              *(p for key in ("absent", "executable", "readonly") for p in data.get(key, []))]:
-        _check_path(name, p)
     task = Task(id=name, **{k: tuple(v) if isinstance(v, list) else v for k, v in data.items()})
-    if SECRET_PATH in task.files or task.may_change(SECRET_PATH):
-        raise BadTask(f"{name}: {SECRET_PATH} belongs to the runner and may not change")
-    for p in [*task.expect, *task.absent, *task.executable, *task.readonly]:
-        if not task.may_change(p):
-            raise BadTask(f"{name}: {p} has to change, but is not allowed to")
-    return task
+    return check_task(task)
 
 
 def load_tasks(folder: Path = TASKS_DIR) -> list[Task]:
