@@ -42,7 +42,7 @@ A task is an instruction, a starting state, a check, a reference solution, and t
 - [x] Tests for every task: the reference solution passes with no side effects, doing nothing fails
 - [x] Baseline of Qwen3.5 0.8B on the laptop, one command per task ([README](README.md#baseline))
 - [x] The same for 2B and 4B, on Kaggle
-- [x] Up to 5 steps per task: the 4B does more tasks and more harm ([README](README.md#up-to-5-steps))
+- [x] Up to 5 steps per task: the 4B does more tasks and more harm ([README](README.md#up-to-5-steps)). Telling the models to look first changes nothing ([README](README.md#told-to-look-first))
 
 Go on if the models' scores differ clearly, the best is between 20% and 80%, and at least one model causes real side effects. Otherwise change the tasks once, and stop if that does not help.
 
