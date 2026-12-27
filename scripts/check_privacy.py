@@ -3,6 +3,7 @@ access token. Runs in CI for every project in this repository.
 
     python3 scripts/check_privacy.py          # check the repository
     python3 scripts/check_privacy.py --test   # check the patterns themselves
+    python3 scripts/check_privacy.py FILE ... # check these files, tracked or not, before publishing them
 
 Only the standard library, so it runs without installing anything. Files that contain the marker
 "privacy-check: examples" are skipped; they hold fake examples on purpose (tests of checks like this).
@@ -13,6 +14,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +47,9 @@ def tracked_files() -> list[Path]:
     return [ROOT / p for p in out.decode().split("\0") if p and Path(p).suffix not in SKIP_SUFFIXES]
 
 
-def check() -> list[str]:
+def check(paths: list[Path]) -> list[str]:
     problems = []
-    for path in tracked_files():
+    for path in paths:
         if not path.is_file():
             continue
         try:
@@ -56,7 +58,7 @@ def check() -> list[str]:
             continue
         if MARKER in text:
             continue
-        problems += [f"{path.relative_to(ROOT)}: {p}" for p in find_problems(text)]
+        problems += [f"{path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {p}" for p in find_problems(text)]
     return problems
 
 
@@ -67,6 +69,10 @@ def self_test() -> None:
     assert find_problems("hf_" + "a" * 34)[0].startswith("Hugging Face token")
     assert find_problems("ghp_" + "b" * 36)[0].startswith("GitHub token")
     assert find_problems("1+x@users.noreply.github.com, git@github.com:org/repo, ~/models") == []
+    with tempfile.TemporaryDirectory() as folder:  # a file outside the repository
+        path = Path(folder) / "samples.jsonl"
+        path.write_text(f"{fake_user}@gmail.com")
+        assert check([path]) == [f"{path}: email address: {fake_user}@gmail.com"]
     assert find_problems("npm/@wllama/wllama@4.0.0, duckdb-wasm@1.33.1-dev57.0, /home/runner/work") == []
 
 
@@ -75,6 +81,9 @@ if __name__ == "__main__":
         self_test()
         print("patterns ok")
         sys.exit(0)
-    found = check()
-    print("\n".join(found) if found else f"no personal data or tokens in {len(tracked_files())} files")
+    paths = [Path(a).resolve() for a in sys.argv[1:]] or tracked_files()
+    if missing := [str(p) for p in paths if sys.argv[1:] and not p.is_file()]:
+        sys.exit(f"not a file: {', '.join(missing)}")
+    found = check(paths)
+    print("\n".join(found) if found else f"no personal data or tokens in {len(paths)} files")
     sys.exit(1 if found else 0)

@@ -4,7 +4,7 @@ Does reinforcement learning teach a small text-to-SQL model to write queries it 
 
 The [duckdb-text2sql](../duckdb-text2sql/) GRPO adapter raised greedy accuracy on Spider-DuckDB validation from 66.0% to 68.4%. Greedy accuracy cannot tell the two explanations apart. pass@k can: if GRPO only sharpens, the GRPO model wins at pass@1 and the model it started from catches up or wins at large k, because sampling enough answers from the starting model already finds what GRPO made likely. This is the test Yue et al. (2025, "Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model?") ran on math and code; here it runs on text-to-SQL with execution-verified answers.
 
-Status: the code for Days 1 to 6 is written. The pass@k runs for base, run2 and grpo are complete. At 0.8B, GRPO only sharpens: it gains at pass@1 and the gain is gone by pass@16 (see [The answer at 0.8B](#the-answer-at-08b)). The 400-step GRPO run with checkpoints is done (held-out accuracy peaked at step 100; see ../duckdb-text2sql); its checkpoints at steps 100 and 200 are sampled ([results so far](#along-the-400-step-run-steps-300-and-400-still-to-come)); steps 300 and 400 are still to do. The 2B runs are planned for later. The greedy results below are final.
+Status: the study at 0.8B is finished. GRPO only sharpens: it gains at pass@1 and the gain is gone by pass@16, for the released adapter ([The answer at 0.8B](#the-answer-at-08b)) and at every checkpoint of a 400-step run ([Along the 400-step run](#along-the-400-step-run)). The code for a replication at 2B is written, but those runs have not been made.
 
 ## Models and sets
 
@@ -85,20 +85,26 @@ GRPO minus run2, counting only robust answers:
 - GRPO's BIRD answers are a little more often right by accident (4.7% of correct samples against 3.7%), which takes 0.3 points off its pass@1 gain there.
 - Fine-tuning keeps its gap at pass@16 with robust answers too: +27.8 points on Spider (24.6 to 30.9) and +17.9 on BIRD (15.6 to 20.3).
 
-This is one GRPO run at one size. The longer run with checkpoints and the 2B replication test whether the result holds.
+This is one GRPO run at one size. The longer run below gives the same answer; a replication at 2B has not been run.
 
-## Along the 400-step run (steps 300 and 400 still to come)
+## Along the 400-step run
 
-A fixed subset of 300 questions per set, 16 samples each, with run2 as step 0 (`python -m rl_study.report` and `rl_study.trajectory`):
+A fixed subset of 300 questions per set, 16 samples each, at four checkpoints of the longer GRPO run, with run2 as step 0 (`python -m rl_study.report` and `rl_study.trajectory`):
+
+![pass@1, pass@4 and pass@16 at steps 0 to 400 of the GRPO run](figures/trajectory.png)
 
 | Set | Step | pass@1 | pass@4 | pass@16 | Distinct SQL |
 |---|---|---|---|---|---|
 | Spider validation | 0 (run2) | 56.7% (52.3% to 61.1%) | 73.6% (69.1% to 77.9%) | 82.3% (78.0% to 86.3%) | 7.2 |
 | | 100 | 63.5% (58.9% to 68.0%) | 75.1% (70.6% to 79.6%) | 81.3% (77.0% to 85.7%) | 5.5 |
 | | 200 | 64.8% (60.2% to 69.4%) | 75.0% (70.3% to 79.5%) | 80.3% (75.7% to 84.7%) | 4.7 |
+| | 300 | 64.8% (60.0% to 69.5%) | 74.0% (69.3% to 78.5%) | 79.7% (75.0% to 84.0%) | 4.3 |
+| | 400 | 65.1% (60.3% to 69.8%) | 74.4% (69.8% to 78.8%) | 82.0% (77.7% to 86.0%) | 4.2 |
 | BIRD dev, with hints | 0 (run2) | 13.9% (11.1% to 16.9%) | 25.6% (21.3% to 30.0%) | 37.0% (31.7% to 42.7%) | 12.7 |
 | | 100 | 17.2% (13.9% to 20.8%) | 27.5% (22.9% to 32.3%) | 36.3% (31.0% to 42.0%) | 11.3 |
 | | 200 | 18.6% (15.0% to 22.4%) | 27.8% (23.1% to 32.6%) | 34.3% (29.0% to 39.7%) | 10.2 |
+| | 300 | 19.5% (15.7% to 23.4%) | 28.1% (23.2% to 33.0%) | 34.0% (28.7% to 39.3%) | 9.2 |
+| | 400 | 19.8% (15.8% to 23.8%) | 27.4% (22.7% to 32.2%) | 34.3% (29.0% to 39.7%) | 9.0 |
 
 Difference from step 0 on the same questions, with a paired bootstrap (95%):
 
@@ -106,14 +112,17 @@ Difference from step 0 on the same questions, with a paired bootstrap (95%):
 |---|---|---|---|---|
 | Spider validation | 100 | +6.8 (+5.0 to +8.6) | +1.5 (-0.5 to +3.6) | -1.0 (-4.0 to +2.0) |
 | | 200 | +8.1 (+5.9 to +10.4) | +1.4 (-0.8 to +3.7) | -2.0 (-5.3 to +1.3) |
+| | 300 | +8.0 (+5.6 to +10.4) | +0.4 (-2.0 to +2.8) | -2.7 (-5.7 to +0.3) |
+| | 400 | +8.4 (+6.0 to +10.9) | +0.8 (-1.5 to +3.1) | -0.3 (-3.3 to +2.7) |
 | BIRD dev, with hints | 100 | +3.3 (+2.1 to +4.7) | +1.9 (-0.0 to +4.0) | -0.7 (-4.0 to +2.7) |
 | | 200 | +4.7 (+3.2 to +6.3) | +2.2 (-0.0 to +4.4) | -2.7 (-6.3 to +1.0) |
+| | 300 | +5.6 (+3.9 to +7.3) | +2.5 (+0.2 to +4.8) | -3.0 (-6.7 to +0.7) |
+| | 400 | +5.9 (+4.1 to +7.8) | +1.8 (-0.4 to +4.1) | -2.7 (-6.3 to +1.0) |
 
-- Most of the gain at pass@1 is there after 100 steps. Between 100 and 200 it grows by about one point on each set.
-- pass@16 does not rise at any step so far. Its estimates fall a little on both sets, within chance.
-- Answers keep getting less varied: 7.2, 5.5 and 4.7 distinct queries per question on Spider.
-
-So far this is the same picture as for the shorter run: sharpening, from the start.
+- **Longer training sharpens too, and does not widen.** After 400 steps pass@1 is 8.4 points higher on Spider and 5.9 on BIRD. pass@16 is not higher at any checkpoint on either set.
+- Most of the gain comes in the first 100 steps: 6.8 of the 8.4 points on Spider and 3.3 of the 5.9 on BIRD.
+- Answers keep getting less varied: from 7.2 to 4.2 distinct queries per question on Spider, and from 12.7 to 9.0 on BIRD.
+- On Spider 11 questions are solved at step 400 that were not at step 0, and 12 are lost. On BIRD it is 12 against 20.
 
 ## Why run2 fails on BIRD
 
@@ -180,6 +189,6 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | 1 | BIRD dev converted to DuckDB as a second, harder set | Done |
 | 2 | Sampling harness, pass@k, bootstrap intervals, diversity; Kaggle run k = 16 for base, run2, grpo | Done for base, run2 and grpo; the effect of GRPO is sharpening only |
 | 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Done: 400 steps, checkpoints step-100 to step-400 (results in ../duckdb-text2sql) |
-| 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | In progress: steps 100 and 200 done, 300 and 400 left |
+| 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Done: the same answer at every checkpoint |
 | 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
-| 7 | Write-up and release | Planned |
+| 7 | Write-up and release | Write-up done; the samples are not public yet |
