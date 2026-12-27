@@ -191,4 +191,4 @@ The statistics, scoring and report code is tested without a GPU: `uv run pytest 
 | 3 | Longer GRPO run with checkpoints on the Hub; reward and reward-gaming monitors | Done: 400 steps, checkpoints step-100 to step-400 (results in ../duckdb-text2sql) |
 | 4 | pass@k across checkpoints; per question: newly solved, sharpened, lost; perturbed-database check for answers right by accident | Done: the same answer at every checkpoint |
 | 5-6 | The same on Qwen3.5-2B; effect of GRPO compared across sizes | Code done; runs planned |
-| 7 | Write-up and release | Write-up done; the samples are not public yet |
+| 7 | Write-up and release | Done; the samples are [on the Hub](https://huggingface.co/datasets/bhargavis/rl-study-results) |
