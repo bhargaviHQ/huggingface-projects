@@ -3,7 +3,7 @@
 Qwen3.5 runs its linear-attention layers through slow PyTorch code unless causal-conv1d and
 flash-linear-attention are installed. causal-conv1d has no wheel for Kaggle's torch, so pip compiles
 it, which took 25 minutes of GPU time per session in December 2026. This keeps the compiled wheel in
-the private results repository, in a folder named after the torch build it was compiled against
+a private repository for build files, in a folder named after the torch build it was compiled against
 (wheels/torch-<version>/), and installs it from there when the same torch comes back:
 
     python -m text2sql.fastkernels
@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REPO = "bhargavis/rl-study-results"
+REPO = "bhargavis/build-cache"
 PACKAGE = "causal-conv1d"
 WHEEL_PREFIX = "causal_conv1d-"
 CHECK = "from causal_conv1d import causal_conv1d_fn"

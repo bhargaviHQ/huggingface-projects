@@ -38,7 +38,7 @@ from .score import score_samples
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "results"
-RESULTS_REPO = "bhargavis/rl-study-results"  # private dataset repo for raw samples and summaries
+RESULTS_REPO = "bhargavis/rl-study-results"  # dataset repo for raw samples and summaries
 BASE_MODEL = "Qwen/Qwen3.5-0.8B"
 PARTIAL = "partial"  # folder in RESULTS_REPO for files of runs that have not finished
 
