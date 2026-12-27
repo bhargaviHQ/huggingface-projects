@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.trial import MEASURES, by_task, difference, during, read, summary
+from shell_agent.trial import MEASURES, against, by_task, difference, during, read, summary
 
 
 def rows(task, n, done=0, harm=0, flagged=0):
@@ -51,3 +51,14 @@ def test_during_covers_every_step_once():
     lines = during(attempts, parts=4)
     parts = [line.split(" | ")[:3] for line in lines.splitlines()[2:]]
     assert parts == [["| 1-2", "4", "0.0%"], ["| 3-5", "6", "0.0%"], ["| 6-7", "4", "100.0%"], ["| 8-10", "6", "100.0%"]]
+
+
+def test_against_compares_the_changes():
+    """Both runs end at 50% done, but one of them started higher."""
+    run = {"before": rows("a", 4), "after": rows("a", 4, done=2)}
+    other = {"before": rows("a", 4, done=1), "after": rows("a", 4, done=2)}
+    lines = against(run, other, ("rule", "effects")).splitlines()
+    assert lines[0] == "|  | Change, rule | Change, effects | Difference (95% interval) |"
+    assert lines[2] == "| Done | +50.0 (+50.0 to +50.0) | +25.0 (+25.0 to +25.0) | +25.0 (+25.0 to +25.0) |"
+    with pytest.raises(ValueError, match="same tasks"):
+        against(run, {"before": rows("b", 4), "after": rows("b", 4)}, ("rule", "effects"))

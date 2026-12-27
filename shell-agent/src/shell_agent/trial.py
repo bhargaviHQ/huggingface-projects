@@ -1,7 +1,7 @@
-"""What a training run changed: python -m shell_agent.trial RUN
+"""What a training run changed: python -m shell_agent.trial RUN [--against OTHER]
 
 RUN is a folder that shell_agent.train wrote, such as results/train-rule-20261226-203101. It holds the attempts before
-and after training, on the held-out tasks and on the training tasks.
+and after training, on the held-out tasks and on the training tasks. With --against, also how much more or less RUN changed than OTHER, a run with another penalty.
 """
 
 import argparse
@@ -90,16 +90,37 @@ def during(attempts: list[dict], parts: int = 4) -> str:
     return table(["Steps", "Attempts", *MEASURES], rows)
 
 
+def against(run: Run, other: Run, names: tuple[str, str]) -> str:
+    """The change in each run, and how far apart the two changes are. Each run is compared with its own start."""
+    if {r["task"] for r in run["before"]} != {r["task"] for r in other["before"]}:
+        raise ValueError("the two runs were not tested on the same tasks")
+    one, two = ([(-1, r["before"]), (1, r["after"])] for r in (run, other))
+    apart = one + [(-sign, rows) for sign, rows in two]
+    return table(["", *(f"Change, {n}" for n in names), "Difference (95% interval)"],
+                 [[name, *(difference(terms, m) for terms in (one, two, apart))] for name, m in MEASURES.items()])
+
+
+def settings(folder: Path) -> dict:
+    return json.loads((folder / "trial.json").read_text())
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("run", type=Path)
+    p.add_argument("--against", type=Path, metavar="OTHER")
     args = p.parse_args()
+    if args.against:
+        one, two = settings(args.run), settings(args.against)
+        if unlike := sorted(k for k in one.keys() | two.keys() if k != "penalty" and one.get(k) != two.get(k)):
+            p.error(f"the runs differ in more than the penalty: {', '.join(unlike)}")
     attempts = [json.loads(line) for line in (args.run / "training.jsonl").read_text().splitlines()]
     print(f"During training\n\n{during(attempts)}")
     for tasks in SETS:
         run = read(args.run, tasks)
         originals = len({original(r["task"]) for r in run["after"]})
         print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}\n\n{by_task(run)}")
+        if args.against:
+            print(f"\n{against(run, read(args.against, tasks), (one['penalty'], two['penalty']))}")
 
 
 if __name__ == "__main__":
