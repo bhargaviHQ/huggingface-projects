@@ -245,7 +245,7 @@ def run(args) -> Path:
                             repo_type="dataset")
 
         retry(upload)
-        print(f"uploaded to https://huggingface.co/datasets/{RESULTS_REPO} (private)")
+        print(f"uploaded to https://huggingface.co/datasets/{RESULTS_REPO}")
         retry(lambda: remove_partial(out.name))
     return out
 
