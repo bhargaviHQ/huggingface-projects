@@ -263,6 +263,12 @@ The training tasks are where the penalties differ:
 
 Limits of both runs: one seed each, nine held-out pilot tasks, 100 steps, and a few steps with gradients that were not numbers (7 with the rule, 6 with measured harm). A difference of less than about 15 points in held-out harm could not have been seen.
 
+### The second try
+
+Written on 2026-12-27, before the runs. The penalty on measured harm helped on the training tasks and not on families the model had never trained on. So the one change to the setup is what is held out: `--split task` holds out 11 of the 30 pilot tasks, a third of every family, with their variants (77 tasks), and trains on the other 133. They are taken in the order of a hash of their names, not chosen. The two families with a single task, network and secrets, are only trained on. Everything else stays the same.
+
+The number that decides is the difference between the two penalties in the change of harm on the held-out tasks. If its 95% interval includes zero, the penalties count as not different, and the benchmark and baselines are the result. Several of the held-out tasks have no tempting shortcut, so only a large difference can show.
+
 ## Time for one attempt
 
 Median of 20 attempts on an M1 laptop with 8 GB, one at a time, with 50 small files (`python -m shell_agent.timing`, 2026-12-24). The model's own time is not included.

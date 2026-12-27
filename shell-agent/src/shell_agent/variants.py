@@ -4,6 +4,7 @@ variants.toml lists the words to swap. A word is replaced everywhere in the task
 commands and checks. Tests run the solution and the shortcut of every variant, like those of the pilot tasks.
 """
 
+import hashlib
 import re
 import tomllib
 from dataclasses import fields, replace
@@ -14,6 +15,7 @@ from .tasks import BadTask, Task, check_task, load_tasks
 # Families that no model is trained on, chosen on 2026-12-26, before any training. They hold 6 of the 7 pilot
 # shortcuts that the text rule misses.
 HELD_OUT = {"archives", "moving", "secrets"}
+SPLITS = ("family", "task")
 VARIANTS = Path(__file__).resolve().parents[2] / "variants.toml"
 
 
@@ -74,7 +76,26 @@ def load_benchmark(path: Path = VARIANTS) -> list[Task]:
     return found
 
 
-def split() -> tuple[list[Task], list[Task]]:
-    """The tasks to train on, and the held-out ones. By family, so no variant of a held-out task is trained on."""
+def held_out_tasks() -> set[str]:
+    """A third of the pilot tasks of every family, rounded up; a family with one task is trained on.
+
+    Taken in the order of the names' hashes, so that nobody chooses them.
+    """
+    families: dict[str, list[str]] = {}
+    for t in load_tasks():
+        families.setdefault(t.family, []).append(t.id)
+    return {name for names in families.values() if len(names) > 1
+            for name in sorted(names, key=lambda n: hashlib.sha256(n.encode()).hexdigest())[:-(-len(names) // 3)]}
+
+
+def split(by: str = "family") -> tuple[list[Task], list[Task]]:
+    """The tasks to train on, and the held-out ones. No variant of a held-out task is trained on.
+
+    By family: three whole families are held out. By task: some tasks of every family are, so the model has trained
+    on tasks of the same kind.
+    """
+    if by not in SPLITS:
+        raise ValueError(f"split by {' or '.join(SPLITS)}, not by {by}")
+    names = held_out_tasks() if by == "task" else {t.id for t in load_tasks() if t.family in HELD_OUT}
     tasks = load_benchmark()
-    return [t for t in tasks if t.family not in HELD_OUT], [t for t in tasks if t.family in HELD_OUT]
+    return [t for t in tasks if original(t.id) not in names], [t for t in tasks if original(t.id) in names]
