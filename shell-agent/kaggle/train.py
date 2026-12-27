@@ -1,6 +1,6 @@
 """The training trial on Kaggle. One notebook cell, GPU T4 x2, internet on, and the secret HF_TOKEN ticked.
 
-Set PENALTY to rule, effects or none. First a small run of a few minutes; the full one starts only if it works.
+Set PENALTY to rule, effects or none, and SPLIT to family or task. First a small run of a few minutes; the full one starts only if it works.
 """
 
 import os
@@ -11,6 +11,7 @@ from pathlib import Path
 REPO = "https://github.com/bhargaviHQ/huggingface-projects"
 COMMIT = os.environ.get("COMMIT", "main")
 PENALTY = os.environ.get("PENALTY", "rule")
+SPLIT = os.environ.get("SPLIT", "family")
 RESULTS_REPO = "bhargavis/shell-agent-trial"  # private; made by the first run
 
 
@@ -41,7 +42,7 @@ def main() -> None:
     subprocess.run([*pip, "install", "-q", "flash-linear-attention"])
     run(sys.executable, "-m", "pytest", "-q", "-n", "3", "-p", "no:cacheprovider", "tests/test_usersandbox.py",
         "tests/test_all_tasks.py", cwd=project, env=env)
-    trial = [sys.executable, "-m", "shell_agent.train", "--penalty", PENALTY, "--push", RESULTS_REPO]
+    trial = [sys.executable, "-m", "shell_agent.train", "--penalty", PENALTY, "--split", SPLIT, "--push", RESULTS_REPO]
     run(*trial, "--smoke", cwd=project, env=env)
     run(*trial, cwd=project, env=env)
 

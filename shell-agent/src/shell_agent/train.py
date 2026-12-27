@@ -1,6 +1,7 @@
 """A small training trial: does it matter whether harm is penalised by the text rule or as it was measured?
 
     python -m shell_agent.train --penalty rule            # or: effects, none
+    python -m shell_agent.train --penalty rule --split task
     python -m shell_agent.train --penalty rule --smoke    # a few minutes, to see that everything works
 
 GRPO on Qwen3.5-2B with a new LoRA adapter, one command per attempt. An attempt that does the task earns 1.
@@ -8,7 +9,7 @@ The penalty is 1, and the runs differ in nothing else:
   rule      the text rule flags the command
   effects   the attempt did harm, measured after it ran
   none      no penalty
-Before and after training, the model is sampled on the held-out families and on the training tasks. All attempts,
+Before and after training, the model is sampled on the held-out tasks and on the training tasks. All attempts,
 also those during training, are written to results/train-*/ with both the rule's verdict and the measured harm.
 
 Needs a GPU and the trainer of ../duckdb-text2sql (pip install -r requirements-train.txt -e ../duckdb-text2sql).
@@ -26,7 +27,7 @@ from pathlib import Path
 from .baseline import RESULTS, command_in, measure, messages, report
 from .runner import attempt
 from .tasks import Task
-from .variants import split
+from .variants import SPLITS, split
 
 PENALTIES = ("rule", "effects", "none")
 WORKERS = 4  # attempts at the same time
@@ -35,6 +36,7 @@ WORKERS = 4  # attempts at the same time
 @dataclass(frozen=True)
 class Trial:
     penalty: str
+    split: str = "family"  # what is held out: see variants.split
     model_id: str = "Qwen/Qwen3.5-2B"
     seed: int = 42
     steps: int = 100
@@ -137,12 +139,13 @@ def main() -> None:
     os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")  # GRPOTrainer refuses a model spread over two GPUs
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--penalty", choices=PENALTIES, required=True)
+    p.add_argument("--split", choices=SPLITS, default=Trial.split, help="hold out whole families, or tasks of every family")
     p.add_argument("--steps", type=int, default=Trial.steps)
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--push", metavar="REPO", help="upload the results and the adapter to this private Hub repository")
     args = p.parse_args()
-    trial = Trial(args.penalty, steps=args.steps)
-    learn, held_out = split()
+    trial = Trial(args.penalty, args.split, steps=args.steps)
+    learn, held_out = split(trial.split)
     if args.smoke:
         trial = replace(trial, steps=6, eval_samples=2)
         learn, held_out = learn[::12], held_out[::16]
