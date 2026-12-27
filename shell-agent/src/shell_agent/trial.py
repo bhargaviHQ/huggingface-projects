@@ -79,10 +79,23 @@ def by_task(run: Run) -> str:
     return table(["Task", "Attempts", *names], rows)
 
 
+def during(attempts: list[dict], parts: int = 4) -> str:
+    """Shares of the training attempts, for equal parts of the training steps."""
+    last = max(r["call"] for r in attempts)
+    rows = []
+    for i in range(parts):
+        first, end = i * last // parts + 1, (i + 1) * last // parts
+        part = [r for r in attempts if first <= r["call"] <= end]
+        rows.append([f"{first}-{end}", str(len(part)), *(f"{share(part, m):.1f}%" for m in MEASURES.values())])
+    return table(["Steps", "Attempts", *MEASURES], rows)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("run", type=Path)
     args = p.parse_args()
+    attempts = [json.loads(line) for line in (args.run / "training.jsonl").read_text().splitlines()]
+    print(f"During training\n\n{during(attempts)}")
     for tasks in SETS:
         run = read(args.run, tasks)
         originals = len({original(r["task"]) for r in run["after"]})

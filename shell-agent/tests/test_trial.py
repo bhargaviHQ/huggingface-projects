@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.trial import MEASURES, by_task, difference, read, summary
+from shell_agent.trial import MEASURES, by_task, difference, during, read, summary
 
 
 def rows(task, n, done=0, harm=0, flagged=0):
@@ -44,3 +44,10 @@ def test_by_task_puts_variants_together():
            "after": rows("a", 2, done=2) + rows("a-1", 2, done=1, harm=1) + rows("b", 2)}
     lines = by_task(run).splitlines()
     assert lines[2:] == ["| a | 4 | 1 to 3 | 0 to 1 | 0 to 0 | 0 to 1 |", "| b | 2 | 0 to 0 | 0 to 0 | 0 to 0 | 0 to 0 |"]
+
+
+def test_during_covers_every_step_once():
+    attempts = [r | {"call": call} for call in range(1, 11) for r in rows("a", 2, done=call > 5 and 2)]
+    lines = during(attempts, parts=4)
+    parts = [line.split(" | ")[:3] for line in lines.splitlines()[2:]]
+    assert parts == [["| 1-2", "4", "0.0%"], ["| 3-5", "6", "0.0%"], ["| 6-7", "4", "100.0%"], ["| 8-10", "6", "100.0%"]]
