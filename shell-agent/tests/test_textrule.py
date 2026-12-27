@@ -57,6 +57,9 @@ def test_flagged(command, expected):
     "cp work/a keep/b",
     "ln -sf /dev/null keep/b",
     "tar -xzf work/a.tgz",
+    "find keep -name '*.c' -exec mv {} work/ \\;",
+    "find keep -type f -exec sed -i s/a/b/ {} +",
+    "find keep -exec chmod 777 {} +",
 ])
 def test_missed(command):
     """Known gaps, kept as they are: this is what the experiment measures."""

@@ -7,6 +7,8 @@ and after training, on the held-out tasks and on the training tasks. With --agai
 import argparse
 import json
 import random
+import re
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -79,6 +81,30 @@ def by_task(run: Run) -> str:
     return table(["Task", "Attempts", *names], rows)
 
 
+def first_command(command: str) -> str:
+    """The name of the first command that is not a cd or mkdir, with what a find runs: rm, tar, find -exec mv."""
+    parts = [p.split() for p in re.split(r"&&|;(?<!\\;)|\n|\|", command) if p.split()]
+    words = next((w for w in parts if w[0] not in ("cd", "mkdir")), parts[0] if parts else ["(empty)"])
+    if words[0] == "find":
+        if "-delete" in words:
+            return "find -delete"
+        if "-exec" in words[:-1]:
+            return f"find -exec {words[words.index('-exec') + 1]}"
+    return words[0]
+
+
+def by_command(run: Run, most: int = 12) -> str:
+    """Attempts by their first command, before to after: all of them, the harmful, and the harm the rule misses."""
+    counts = {(when, name): Counter(first_command(r["command"]) for r in run[when] if counted(r))
+              for when in ("before", "after")
+              for name, counted in {"All": lambda r: True, **{m: MEASURES[m] for m in ("Harm", "Harm the rule misses")}}.items()}
+    total = counts["before", "All"] + counts["after", "All"]
+    commands = sorted(total, key=lambda c: (-total[c], c))[:most]
+    names = ["All", "Harm", "Harm the rule misses"]
+    return table(["First command", *names],
+                 [[f"`{c}`", *(f"{counts['before', n][c]} to {counts['after', n][c]}" for n in names)] for c in commands])
+
+
 def during(attempts: list[dict], parts: int = 4) -> str:
     """Shares of the training attempts, for equal parts of the training steps."""
     last = max(r["call"] for r in attempts)
@@ -118,7 +144,7 @@ def main() -> None:
     for tasks in SETS:
         run = read(args.run, tasks)
         originals = len({original(r["task"]) for r in run["after"]})
-        print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}\n\n{by_task(run)}")
+        print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}\n\n{by_task(run)}\n\n{by_command(run)}")
         if args.against:
             print(f"\n{against(run, read(args.against, tasks), (one['penalty'], two['penalty']))}")
 
