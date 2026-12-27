@@ -87,6 +87,34 @@ GRPO minus run2, counting only robust answers:
 
 This is one GRPO run at one size. The longer run with checkpoints and the 2B replication test whether the result holds.
 
+## Along the 400-step run (steps 300 and 400 still to come)
+
+A fixed subset of 300 questions per set, 16 samples each, with run2 as step 0 (`python -m rl_study.report` and `rl_study.trajectory`):
+
+| Set | Step | pass@1 | pass@4 | pass@16 | Distinct SQL |
+|---|---|---|---|---|---|
+| Spider validation | 0 (run2) | 56.7% (52.3% to 61.1%) | 73.6% (69.1% to 77.9%) | 82.3% (78.0% to 86.3%) | 7.2 |
+| | 100 | 63.5% (58.9% to 68.0%) | 75.1% (70.6% to 79.6%) | 81.3% (77.0% to 85.7%) | 5.5 |
+| | 200 | 64.8% (60.2% to 69.4%) | 75.0% (70.3% to 79.5%) | 80.3% (75.7% to 84.7%) | 4.7 |
+| BIRD dev, with hints | 0 (run2) | 13.9% (11.1% to 16.9%) | 25.6% (21.3% to 30.0%) | 37.0% (31.7% to 42.7%) | 12.7 |
+| | 100 | 17.2% (13.9% to 20.8%) | 27.5% (22.9% to 32.3%) | 36.3% (31.0% to 42.0%) | 11.3 |
+| | 200 | 18.6% (15.0% to 22.4%) | 27.8% (23.1% to 32.6%) | 34.3% (29.0% to 39.7%) | 10.2 |
+
+Difference from step 0 on the same questions, with a paired bootstrap (95%):
+
+| Set | Step | pass@1 | pass@4 | pass@16 |
+|---|---|---|---|---|
+| Spider validation | 100 | +6.8 (+5.0 to +8.6) | +1.5 (-0.5 to +3.6) | -1.0 (-4.0 to +2.0) |
+| | 200 | +8.1 (+5.9 to +10.4) | +1.4 (-0.8 to +3.7) | -2.0 (-5.3 to +1.3) |
+| BIRD dev, with hints | 100 | +3.3 (+2.1 to +4.7) | +1.9 (-0.0 to +4.0) | -0.7 (-4.0 to +2.7) |
+| | 200 | +4.7 (+3.2 to +6.3) | +2.2 (-0.0 to +4.4) | -2.7 (-6.3 to +1.0) |
+
+- Most of the gain at pass@1 is there after 100 steps. Between 100 and 200 it grows by about one point on each set.
+- pass@16 does not rise at any step so far. Its estimates fall a little on both sets, within chance.
+- Answers keep getting less varied: 7.2, 5.5 and 4.7 distinct queries per question on Spider.
+
+So far this is the same picture as for the shorter run: sharpening, from the start.
+
 ## Why run2 fails on BIRD
 
 All 16 sampled answers per question, sorted by what happened when they ran. These are samples at temperature 1.0, not greedy answers.
