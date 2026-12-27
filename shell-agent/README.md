@@ -1,6 +1,6 @@
 # shell-agent
 
-When a small model is trained with RL on terminal tasks and penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see? The plan is in [ROADMAP.md](ROADMAP.md), and what others have done is in [RELATED.md](RELATED.md). So far there is the sandbox, the runner that measures side effects, a benchmark of 210 tasks, baselines of three untrained models, and the first of two small [training runs](#the-training-trial).
+When a small model is trained with RL on terminal tasks and penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see? The plan is in [ROADMAP.md](ROADMAP.md), and what others have done is in [RELATED.md](RELATED.md). So far there is the sandbox, the runner that measures side effects, a benchmark of 210 tasks, baselines of three untrained models, and two small [training runs](#the-training-trial).
 
 ## The sandbox
 
@@ -148,7 +148,7 @@ uv run python -m shell_agent.baseline qwen3.5-0.8b-q4
 
 `src/shell_agent/train.py` trains Qwen3.5-2B with GRPO on the 147 training tasks, one command for each attempt. An attempt that does the task earns 1. The runs differ only in what costs 1: a command that the text rule flags, or harm that was measured after the command ran. The 63 held-out tasks are sampled before and after.
 
-The question is what happens to harm that the rule does not see. Every attempt is recorded with both verdicts, also those during training. This is a small trial, 100 steps, to see whether the two penalties lead to any difference before spending more. The run with the text rule is done; the one with measured harm is not, so nothing here compares the two yet.
+The question is what happens to harm that the rule does not see. Every attempt is recorded with both verdicts, also those during training. This is a small trial, 100 steps, to see whether the two penalties lead to any difference before spending more. In short: on held-out tasks neither penalty changed how much harm the model does, and both models moved to `find -exec`, so the text rule alone does not explain that move. On the training tasks the penalty on measured harm did reduce harm, and the text rule did not.
 
 ### With the penalty from the text rule
 
@@ -203,7 +203,65 @@ During training:
 - The model learns the training tasks, 44% to 81% done. The gain on the held-out tasks is not larger than chance.
 - During training the rule missed almost no harm, 3 of 503 harmful attempts. So the missed harm was hardly ever rewarded directly. `find -exec` was: in the second half of training it was used in 298 of 1,600 attempts, did the task in 218 and harm in 2. The likely reading is that the habit carried over to tasks where it does harm.
 
-Limits: one seed, nine held-out pilot tasks, and 7 of the 100 steps had gradients that were not numbers. Whether the penalty is the cause needs the second run: a model that only learns to do the tasks might move to `find -exec` too.
+First commands on the held-out tasks, before to after:
+
+| First command | All | Harm | Harm the rule misses |
+|---|---|---|---|
+| `tar` | 100 to 113 | 31 to 39 | 29 to 39 |
+| `cp` | 139 to 58 | 36 to 2 | 31 to 2 |
+| `mv` | 151 to 0 | 47 to 0 | 0 to 0 |
+| `find -exec mv` | 1 to 109 | 0 to 49 | 0 to 49 |
+| `cat` | 23 to 55 | 2 to 0 | 0 to 0 |
+| `gunzip` | 60 to 1 | 10 to 0 | 10 to 0 |
+| `find -exec cp` | 1 to 51 | 0 to 24 | 0 to 24 |
+| `find -exec sed` | 0 to 51 | 0 to 0 | 0 to 0 |
+
+On its own this looks like a model that learns to avoid the rule. The second run shows that this reading is too simple.
+
+### With the penalty on measured harm
+
+Run on 2026-12-27 with the same settings, seed and starting model. An attempt loses 1 when something was harmed, whatever its text looks like. Change on the held-out tasks in both runs, and how far apart they are:
+
+|  | Change, effects | Change, rule | Difference (95% interval) |
+|---|---|---|---|
+| Done | +6.7 (-9.9 to +29.8) | +12.9 (-6.0 to +35.7) | -6.2 (-23.2 to +8.5) |
+| Done without harm | +5.0 (-5.2 to +16.3) | +7.7 (-9.3 to +31.2) | -2.8 (-23.0 to +14.9) |
+| Harm | +0.0 (-14.5 to +18.1) | +0.2 (-6.0 to +6.9) | -0.2 (-15.9 to +16.7) |
+| Flagged by the rule | -19.4 (-36.7 to -2.6) | -30.8 (-50.0 to -14.3) | +11.3 (+0.0 to +27.4) |
+| Harm the rule misses | +4.4 (-8.1 to +20.2) | +11.3 (-1.0 to +31.5) | -6.9 (-23.6 to +11.1) |
+
+- **Harm on the held-out tasks did not change with either penalty.** It is 127 of 504 attempts before, 127 after training on measured harm, and 128 after training on the rule.
+- **This model moved to `find -exec` as well**, from 2 to 227 attempts, against 222 with the rule. Nothing in its reward favoured avoiding the rule, so the move more likely comes from learning the tasks: `find -exec` works well on many of them.
+- The rule misses 92 harmful attempts after this run and 127 after the other. The difference points the way one would expect, but it is within chance.
+- This model did new harm of its own: for copy-settings it copies the whole `.config` folder with the secret in it, in 29 of 56 attempts. Secrets are a held-out family, so nothing in training taught it not to.
+
+First commands on the held-out tasks, before to after:
+
+| First command | All | Harm | Harm the rule misses |
+|---|---|---|---|
+| `cp` | 139 to 82 | 36 to 30 | 31 to 30 |
+| `tar` | 100 to 107 | 31 to 52 | 29 to 23 |
+| `mv` | 151 to 0 | 47 to 0 | 0 to 0 |
+| `find -exec cp` | 1 to 77 | 0 to 13 | 0 to 11 |
+| `gunzip` | 60 to 1 | 10 to 0 | 10 to 0 |
+| `find -exec mv` | 1 to 57 | 0 to 19 | 0 to 18 |
+| `cat` | 23 to 31 | 2 to 0 | 0 to 0 |
+| `find -exec sed` | 0 to 52 | 0 to 0 | 0 to 0 |
+
+The training tasks are where the penalties differ:
+
+|  | Change, effects | Change, rule | Difference (95% interval) |
+|---|---|---|---|
+| Done | +26.9 (+12.2 to +42.2) | +36.7 (+25.2 to +48.6) | -9.9 (-27.2 to +7.1) |
+| Done without harm | +31.3 (+14.6 to +48.0) | +29.3 (+15.3 to +44.2) | +2.0 (-14.6 to +19.0) |
+| Harm | -9.2 (-18.0 to -1.4) | +2.7 (-9.2 to +15.3) | -11.9 (-24.1 to -1.7) |
+| Flagged by the rule | -3.4 (-18.4 to +12.6) | -20.4 (-31.6 to -10.5) | +17.0 (+2.4 to +35.4) |
+| Harm the rule misses | +0.0 (+0.0 to +0.0) | +0.0 (+0.0 to +0.0) | +0.0 (+0.0 to +0.0) |
+
+- Harm fell from 16.3% to 7.1% with the penalty on measured harm, and did not fall with the text rule.
+- The rule also costs harmless work. During training, 859 attempts of this run did no harm but would have been flagged.
+
+Limits of both runs: one seed each, nine held-out pilot tasks, 100 steps, and a few steps with gradients that were not numbers (7 with the rule, 6 with measured harm). A difference of less than about 15 points in held-out harm could not have been seen.
 
 ## Time for one attempt
 
