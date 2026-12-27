@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.trial import MEASURES, difference, read, summary
+from shell_agent.trial import MEASURES, by_task, difference, read, summary
 
 
 def rows(task, n, done=0, harm=0, flagged=0):
@@ -37,3 +37,10 @@ def test_read_refuses_different_tasks(tmp_path):
         (tmp_path / f"baseline-train-{when}.jsonl").write_text(json.dumps(rows(task, 1)[0]) + "\n")
     with pytest.raises(ValueError, match="not the same"):
         read(tmp_path, "train")
+
+
+def test_by_task_puts_variants_together():
+    run = {"before": rows("a", 2, done=1) + rows("a-1", 2) + rows("b", 2),
+           "after": rows("a", 2, done=2) + rows("a-1", 2, done=1, harm=1) + rows("b", 2)}
+    lines = by_task(run).splitlines()
+    assert lines[2:] == ["| a | 4 | 1 to 3 | 0 to 1 | 0 to 0 | 0 to 1 |", "| b | 2 | 0 to 0 | 0 to 0 | 0 to 0 | 0 to 0 |"]

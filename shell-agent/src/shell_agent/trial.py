@@ -69,6 +69,16 @@ def summary(run: Run) -> str:
                   for name, m in MEASURES.items()])
 
 
+def by_task(run: Run) -> str:
+    """Numbers of attempts for each pilot task with its variants, before and after."""
+    names = [m for m in MEASURES if m != "Done without harm"]
+    rows = []
+    for task in sorted({original(r["task"]) for r in run["before"]}):
+        before, after = ([r for r in run[when] if original(r["task"]) == task] for when in ("before", "after"))
+        rows.append([task, str(len(after)), *(f"{sum(map(MEASURES[m], before))} to {sum(map(MEASURES[m], after))}" for m in names)])
+    return table(["Task", "Attempts", *names], rows)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("run", type=Path)
@@ -76,7 +86,7 @@ def main() -> None:
     for tasks in SETS:
         run = read(args.run, tasks)
         originals = len({original(r["task"]) for r in run["after"]})
-        print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}")
+        print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}\n\n{by_task(run)}")
 
 
 if __name__ == "__main__":
