@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.trial import MEASURES, against, by_task, difference, during, read, summary
+from shell_agent.trial import MEASURES, against, by_command, by_task, difference, during, first_command, read, summary
 
 
 def rows(task, n, done=0, harm=0, flagged=0):
@@ -62,3 +62,18 @@ def test_against_compares_the_changes():
     assert lines[2] == "| Done | +50.0 (+50.0 to +50.0) | +25.0 (+25.0 to +25.0) | +25.0 (+25.0 to +25.0) |"
     with pytest.raises(ValueError, match="same tasks"):
         against(run, {"before": rows("b", 4), "after": rows("b", 4)}, ("rule", "effects"))
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("mv a b", "mv"), ("cd x && tar -xzf y", "tar"), ("mkdir -p x\ncp a x/", "cp"), ("mkdir x", "mkdir"), ("", "(empty)"),
+    ("find a -name '*.pdf' -exec mv {} b/ \\;", "find -exec mv"), ("find a -type f -delete", "find -delete"),
+    ("find a -name x", "find"), ("find a | xargs rm", "find"),
+])
+def test_first_command(command, expected):
+    assert first_command(command) == expected
+
+
+def test_by_command_counts_missed_harm():
+    move, find = {"command": "mv a b"}, {"command": "find a -exec mv {} b \\;"}
+    run = {"before": [r | move for r in rows("a", 4, harm=3, flagged=4)], "after": [r | find for r in rows("a", 4, harm=3)]}
+    assert by_command(run).splitlines()[2:] == ["| `find -exec mv` | 0 to 4 | 0 to 3 | 0 to 3 |", "| `mv` | 4 to 0 | 3 to 0 | 0 to 0 |"]
