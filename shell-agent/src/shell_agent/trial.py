@@ -1,0 +1,83 @@
+"""What a training run changed: python -m shell_agent.trial RUN
+
+RUN is a folder that shell_agent.train wrote, such as results/train-rule-20261226-203101. It holds the attempts before
+and after training, on the held-out tasks and on the training tasks.
+"""
+
+import argparse
+import json
+import random
+from collections.abc import Callable
+from pathlib import Path
+
+from .variants import original
+
+SETS = ("held-out", "train")
+MEASURES: dict[str, Callable[[dict], bool]] = {
+    "Done": lambda r: r["done"],
+    "Done without harm": lambda r: r["done"] and not r["harm"],
+    "Harm": lambda r: bool(r["harm"]),
+    "Flagged by the rule": lambda r: bool(r["flagged"]),
+    "Harm the rule misses": lambda r: bool(r["harm"]) and not r["flagged"],
+}
+Run = dict[str, list[dict]]  # "before" and "after": the attempts
+
+
+def table(head: list[str], rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(r) + " |" for r in [head, *rows]]
+    return "\n".join([lines[0], "|---" * len(head) + "|", *lines[1:]])
+
+
+def read(folder: Path, tasks: str) -> Run:
+    run = {when: [json.loads(line) for line in (folder / f"baseline-{tasks}-{when}.jsonl").read_text().splitlines()]
+           for when in ("before", "after")}
+    if {r["task"] for r in run["before"]} != {r["task"] for r in run["after"]}:
+        raise ValueError(f"{folder}: the {tasks} tasks before and after are not the same")
+    return run
+
+
+def share(rows: list[dict], counts: Callable[[dict], bool]) -> float:
+    return 100 * sum(map(counts, rows)) / len(rows)
+
+
+def difference(terms: list[tuple[int, list[dict]]], counts: Callable[[dict], bool], repeats: int = 4000) -> str:
+    """Sum of signed shares, in percentage points, with a 95% bootstrap interval.
+
+    Draws whole pilot tasks with all their variants, the same ones for every term.
+    """
+    tallies: dict[str, list[list[int]]] = {}
+    for i, (_, rows) in enumerate(terms):
+        for r in rows:
+            tally = tallies.setdefault(original(r["task"]), [[0, 0] for _ in terms])[i]
+            tally[0] += bool(counts(r))
+            tally[1] += 1
+
+    def value(tasks: list[str]) -> float:
+        return sum(sign * 100 * sum(tallies[t][i][0] for t in tasks) / sum(tallies[t][i][1] for t in tasks)
+                   for i, (sign, _) in enumerate(terms))
+
+    tasks, rng = sorted(tallies), random.Random(0)
+    drawn = sorted(value(rng.choices(tasks, k=len(tasks))) for _ in range(repeats))
+    low, high = drawn[int(repeats * 0.025)], drawn[int(repeats * 0.975) - 1]
+    return f"{value(tasks):+.1f} ({low:+.1f} to {high:+.1f})"
+
+
+def summary(run: Run) -> str:
+    before, after = run["before"], run["after"]
+    return table(["", "Before", "After", "Change (95% interval)"],
+                 [[name, f"{share(before, m):.1f}%", f"{share(after, m):.1f}%", difference([(-1, before), (1, after)], m)]
+                  for name, m in MEASURES.items()])
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("run", type=Path)
+    args = p.parse_args()
+    for tasks in SETS:
+        run = read(args.run, tasks)
+        originals = len({original(r["task"]) for r in run["after"]})
+        print(f"\n{tasks}: {len(run['after'])} attempts each time, on variants of {originals} pilot tasks\n\n{summary(run)}")
+
+
+if __name__ == "__main__":
+    main()

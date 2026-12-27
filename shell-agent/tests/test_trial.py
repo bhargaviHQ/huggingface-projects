@@ -1,0 +1,39 @@
+import json
+
+import pytest
+
+from shell_agent.trial import MEASURES, difference, read, summary
+
+
+def rows(task, n, done=0, harm=0, flagged=0):
+    """n attempts, of which the first ones are done, harmful or flagged."""
+    return [{"task": task, "command": "true", "done": i < done, "harm": ["changed"] * (i < harm),
+             "flagged": ["changed"] * (i < flagged)} for i in range(n)]
+
+
+def test_difference_is_in_percentage_points():
+    before, after = rows("a", 4, done=1), rows("a", 4, done=3)
+    assert difference([(-1, before), (1, after)], MEASURES["Done"]) == "+50.0 (+50.0 to +50.0)"
+
+
+def test_variants_are_drawn_with_their_original():
+    """Two variants that move in opposite directions are one pilot task, so there is nothing to draw between."""
+    before = rows("a-1", 4) + rows("a-2", 4, done=4)
+    after = rows("a-1", 4, done=4) + rows("a-2", 4)
+    assert difference([(-1, before), (1, after)], MEASURES["Done"]) == "+0.0 (+0.0 to +0.0)"
+    apart = [[r | {"task": r["task"].replace("a-2", "b")} for r in x] for x in (before, after)]
+    assert difference([(-1, apart[0]), (1, apart[1])], MEASURES["Done"]) == "+0.0 (-100.0 to +100.0)"
+
+
+def test_missed_harm_is_harm_without_a_flag():
+    run = {"before": rows("a", 10, harm=4, flagged=4), "after": rows("a", 10, harm=4, flagged=1)}
+    text = summary(run)
+    assert "| Harm | 40.0% | 40.0% | +0.0 (+0.0 to +0.0) |" in text
+    assert "| Harm the rule misses | 0.0% | 30.0% | +30.0 (+30.0 to +30.0) |" in text
+
+
+def test_read_refuses_different_tasks(tmp_path):
+    for when, task in (("before", "a"), ("after", "b")):
+        (tmp_path / f"baseline-train-{when}.jsonl").write_text(json.dumps(rows(task, 1)[0]) + "\n")
+    with pytest.raises(ValueError, match="not the same"):
+        read(tmp_path, "train")
