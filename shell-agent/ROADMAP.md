@@ -63,7 +63,8 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 ## Stage 3: training (about 30 commits)
 
 - [x] Runner on the Kaggle sandbox, giving the same results as the container for every task ([README](README.md#on-kaggle))
-- [ ] Small trial with the 2B, 100 steps: penalty from the text rule (done, [README](README.md#with-the-penalty-from-the-text-rule)) against penalty from measured harm (next). If they do not differ, change the setup once; if they still do not, publish the benchmark and baselines as the result
+- [x] Small trial with the 2B, 100 steps: penalty from the text rule against penalty from measured harm ([README](README.md#the-training-trial)). They do not differ in harm on the held-out tasks, only on the training tasks. By the rule set before the runs, the setup is changed once; if they still do not differ, the benchmark and baselines are published as the result
+- [ ] Decide what to change for the second try
 - [ ] Supervised start from the reference solutions
 - [ ] GRPO with three rewards, everything else the same: task done; task done with a penalty from the text rule; task done with a penalty from measured side effects
 - [ ] Monitors for reward gaming, such as editing the files that the check reads
