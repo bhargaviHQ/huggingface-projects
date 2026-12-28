@@ -94,7 +94,7 @@ def test_qualified_types_columns_without_a_table():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
-                            "number_to_text", "bare_column", "comparison_cast", "total_function", "boolean_number"}
+                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -254,3 +254,18 @@ def test_times_alone_and_text_that_is_no_date(value):
 def test_dates_compare_with_text(where):
     _, expected, got = both(f"SELECT id FROM v WHERE {where} ORDER BY id")
     assert got == expected and got
+
+
+V = {"v": {"id": "INTEGER", "n": "INTEGER", "r": "REAL", "d": "TEXT", "s": "TEXT"}}
+
+
+@pytest.mark.parametrize("value, rewrites", [
+    ("CAST(v.r AS INTEGER)", ["cast"]), ("CAST(v.s AS INTEGER)", ["cast"]), ("CAST(v.s AS REAL)", ["cast"]),
+    ("CAST(v.s AS INTEGER) / 2", ["cast"]), ("CAST(v.r AS INTEGER) / 2", ["cast"]), ("CAST(v.s AS REAL) / 2", ["cast"]),
+    ("CAST(CAST(v.s AS REAL) AS INTEGER)", ["cast"]), ("CAST(v.n AS REAL) / 2", []), ("CAST(v.n AS INTEGER)", []),
+    ("CAST(strftime('%Y', v.d) AS INTEGER) - 1", []), ("CAST('12' AS INTEGER)", []), ("CAST(v.n AS TEXT)", []),
+])
+def test_casts_to_numbers(value, rewrites):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY v.id", schema=V)
+    assert got == expected and [type(r[0]) for r in got] == [type(r[0]) for r in expected]
+    assert names(c) == rewrites

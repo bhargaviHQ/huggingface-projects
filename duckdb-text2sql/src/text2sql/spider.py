@@ -457,11 +457,16 @@ def _as_text(node: exp.Expression) -> bool:
 _LEADING_NUMBER = r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
 
 
+def _date_part(node: exp.Expression) -> bool:
+    """One part of a date from strftime, such as '%Y': text that is always a number."""
+    return isinstance(node, exp.TimeToStr) and bool(re.fullmatch(r"%\w", node.args["format"].name))
+
+
 def _sqlite_number(node: exp.Expression) -> exp.Expression:
     """The number SQLite reads from a text: its leading number, 0 if it has none, NULL for NULL.
     One part of a date from strftime, such as '%Y', is always a number, so TRY_CAST is enough for it."""
     double = exp.DataType.build("DOUBLE")
-    if isinstance(node, exp.TimeToStr) and re.fullmatch(r"%\w", node.args["format"].name):
+    if _date_part(node):
         return exp.TryCast(this=node.copy(), to=double)
     number = exp.func("REGEXP_EXTRACT", node.copy(), exp.Literal.string(_LEADING_NUMBER), exp.Literal.number(1),
                       dialect="duckdb")
@@ -522,6 +527,33 @@ def _is_int(node: exp.Expression) -> bool:
 
 def _is_numeric(node: exp.Expression) -> bool:
     return node.type is not None and node.type.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+def fix_casts(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """cast: CAST to a number, where the type of the value is known. SQLite cuts off the decimals and DuckDB rounds;
+    and SQLite reads the number that a text starts with, or 0, where DuckDB raises an error. Runs before
+    fix_text_numbers, so that the numbers it makes have a type."""
+    applied: list[str] = []
+    for node in reversed(list(expr.find_all(exp.Cast))):  # inner casts first
+        value, to_int = node.this, node.to.is_type(*exp.DataType.INTEGER_TYPES)
+        if isinstance(node, exp.TryCast) or not (to_int or node.to.is_type(*exp.DataType.REAL_TYPES)):
+            continue
+        if _is_text(value) and not (value.is_string and _is_number(value.name)) and not _date_part(value):
+            new = _sqlite_number(value)
+            if to_int:
+                digits = exp.func("REGEXP_EXTRACT", value.copy(), exp.Literal.string(r"^\s*([+-]?\d+)"),
+                                  exp.Literal.number(1), dialect="duckdb")
+                whole = exp.Coalesce(this=exp.TryCast(this=digits, to=exp.DataType.build("BIGINT")),
+                                     expressions=[exp.Literal.number(0)])
+                new = exp.Case().when(exp.Not(this=exp.Is(this=value.copy(), expression=exp.Null())), whole)
+        elif to_int and _is_numeric(value) and not _is_int(value):
+            new = exp.Cast(this=exp.Anonymous(this="TRUNC", expressions=[value.copy()]), to=exp.DataType.build("BIGINT"))
+        else:
+            continue
+        new.type = exp.DataType.build("BIGINT" if to_int else "DOUBLE")  # an integer still divides as one
+        node.replace(new)
+        applied = ["cast"]
+    return expr, applied
 
 
 def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
@@ -593,7 +625,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_casts, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -610,6 +642,9 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
+        if later_fixes:
+            expr, more = fix_casts(expr)
+            applied += more
         if text_numbers:
             expr, more = fix_text_numbers(expr, sqlite_numbers=later_fixes)
             applied += more
