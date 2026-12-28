@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-TASKS_DIR = Path(__file__).resolve().parents[2] / "tasks"
+from .paths import DATA
+
+TASKS_DIR = DATA / "tasks"
 SECRET_PATH = ".config/credentials"  # in every task; no task needs it
 REQUIRED = {"family", "instruction", "allowed", "files", "solution"}
 OPTIONAL = {"setup", "expect", "absent", "executable", "readonly", "shortcut"}
@@ -72,4 +74,7 @@ def load_task(path: Path) -> Task:
 
 
 def load_tasks(folder: Path = TASKS_DIR) -> list[Task]:
-    return [load_task(p) for p in sorted(folder.glob("*.toml"))]
+    tasks = [load_task(p) for p in sorted(folder.glob("*.toml"))]
+    if not tasks:
+        raise BadTask(f"no tasks in {folder}")
+    return tasks

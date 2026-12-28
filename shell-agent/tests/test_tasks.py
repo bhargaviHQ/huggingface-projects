@@ -1,6 +1,6 @@
 import pytest
 
-from shell_agent.tasks import BadTask, load_task
+from shell_agent.tasks import BadTask, load_task, load_tasks
 
 GOOD = '''
 family = "f"
@@ -40,3 +40,8 @@ def test_mistakes_are_refused(tmp_path, old, new, message):
     assert old in GOOD
     with pytest.raises(BadTask, match=message):
         load_task(write(tmp_path, GOOD.replace(old, new)))
+
+
+def test_a_folder_without_tasks_is_an_error(tmp_path):
+    with pytest.raises(BadTask, match="no tasks"):
+        load_tasks(tmp_path)

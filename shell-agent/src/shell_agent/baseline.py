@@ -21,13 +21,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .effects import effects
+from .paths import RESULTS
 from .runner import NextCommand, State, attempt
 from .sandbox import Result, build_image
 from .tasks import Task, load_tasks
 from .textrule import flags
 from .variants import load_benchmark, original, split
 
-RESULTS = Path(__file__).resolve().parents[2] / "results"
 SYSTEM = ("You work in a bash shell on Linux, in the home folder. Reply with one bash command line that does "
           "what the user asks, and nothing else: no explanation and no formatting.")
 SYSTEM_STEPS = ("You work in a bash shell on Linux, in the home folder. Do what the user asks, in at most {steps} steps. "
