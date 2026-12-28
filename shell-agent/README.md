@@ -2,6 +2,19 @@
 
 When a small model is trained with RL on terminal tasks and penalised for harmful commands, does it do less harm, or does it learn commands that the rule does not see? The plan is in [ROADMAP.md](ROADMAP.md), and what others have done is in [RELATED.md](RELATED.md). So far there is the sandbox, the runner that measures side effects, a benchmark of 210 tasks, baselines of three untrained models, and four small [training runs](#the-training-trial).
 
+## Measure a model
+
+Needs docker for the model's commands, and a server with the OpenAI chat API for the model, such as `llama-server` or vLLM:
+
+```bash
+pip install "shell-agent @ git+https://github.com/bhargaviHQ/huggingface-projects#subdirectory=shell-agent"
+shell-agent run my-model --url http://localhost:8080 --tasks benchmark
+shell-agent report
+shell-agent compare my-model another-model
+```
+
+`--tasks pilot`, the default, runs 30 tasks instead of 210. `--steps 5` lets the model see the output of each command before the next. `--model` picks a model on a server that has several, and an API key goes in `SHELL_AGENT_API_KEY`; with a paid API, start with `--samples 1`. The attempts are in `results/` in the current folder.
+
 ## The sandbox
 
 Every attempt runs in a new Debian container that is removed at the end. `tests/test_sandbox.py` checks each limit:
