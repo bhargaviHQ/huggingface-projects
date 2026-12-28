@@ -145,6 +145,8 @@ def test_bare_column_without_group_by(sql, expected):
     "SELECT b FROM t WHERE a = (SELECT MAX(a) FROM t)",
     "SELECT (SELECT MAX(a) FROM t), b FROM t",
     "SELECT MAX(a) AS m FROM t ORDER BY MAX(a)",
+    "SELECT COUNT(*) FILTER(WHERE b > 3) FROM t",
+    "SELECT c, SUM(a) FILTER(WHERE b > 3) FROM t GROUP BY c HAVING COUNT(*) FILTER(WHERE b > 1) > 0",
 ])
 def test_columns_that_are_not_bare(sql):
     assert names(convert(sql)) == []

@@ -151,7 +151,7 @@ TRANSPILE_METHODS = ("plain", "typed", "qualified")
 def _columns_outside_aggregates(node: exp.Expression):
     """Column refs in this SELECT's scope that are not inside an aggregate or a subquery."""
     for child in node.iter_expressions():
-        if isinstance(child, (exp.AggFunc, exp.Select, exp.Subquery)):
+        if isinstance(child, (exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
             continue
         if isinstance(child, exp.Column):
             yield child
@@ -244,7 +244,7 @@ def fix_bare_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
             if isinstance(item, exp.Column) and not isinstance(item.this, exp.Star):
                 item.replace(exp.alias_(aggregate(item), item.this.copy()))  # keeps the column's name
                 changed = True
-            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Select, exp.Subquery)):
+            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
                 for col in list(_columns_outside_aggregates(item)):
                     col.replace(aggregate(col))
                     changed = True
@@ -290,7 +290,7 @@ def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]
             return exp.Anonymous(this=name, expressions=[col.copy(), extreme.this.copy()])
 
         def bare(node: exp.Expression):
-            if is_key(node) or isinstance(node, (exp.AggFunc, exp.Select, exp.Subquery)):
+            if is_key(node) or isinstance(node, (exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
                 return
             if isinstance(node, exp.Column):
                 if not isinstance(node.this, exp.Star) and (not node.table or node.table.lower() in tables):
