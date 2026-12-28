@@ -196,8 +196,10 @@ def test_now_is_utc(value):
     assert abs(duckdb.sql(convert(f"SELECT {value}").sql).fetchall()[0][0] - expected) < 0.001  # about a minute
 
 
-def test_date_modifiers_are_left_alone():
-    assert names(convert("SELECT datetime(a, '+1 day') FROM t")) == []
+@pytest.mark.parametrize("value", ["datetime(a, 'localtime')", "date(a, '+1.5 days')", "date(a, 'weekday 0')", "date(a, b)",
+                                   "date(a, '+1 day', 'localtime')", "strftime('%f', a, '+1 day')"])
+def test_other_date_modifiers_are_left_alone(value):
+    assert names(convert(f"SELECT {value} FROM t")) == []
 
 
 ROWS = """
@@ -228,3 +230,27 @@ def test_numbers_that_duckdb_does_not_have(value, name):
 
 def test_total_without_rows():
     assert both("SELECT total(n) FROM v WHERE id > 99")[1:] == ([(0.0,)], [(0.0,)])
+
+
+@pytest.mark.parametrize("value", [
+    "date(d)", "time(d)", "datetime(d)", "date(d, '+1 day')", "date(d, '-1 month')", "date(d, '+1 month')", "date(d, '+1 year')",
+    "date(d, '-13 months')", "date(d, 'start of month', '+1 month', '-1 day')", "datetime(d, 'start of year')",
+    "datetime(d, '-3 hours', '+90 seconds')", "time(d, '+5 minutes')", "strftime('%Y-%m', d, '+1 month')", "strftime('%j', d, '1 day')",
+    "julianday(d, '+1 day') - julianday(d)", "date(d) - date('2000-01-01')", "date(datetime(d, '+1 day'), '+1 day')",
+])
+def test_dates_give_sqlites_text(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id", schema={"v": {"id": "INTEGER", "d": "TEXT"}})
+    assert got == expected and "date_function" in names(c)
+
+
+@pytest.mark.parametrize("value", ["time('10:20')", "time('')", "time('x')", "date('2023-02-29x')"])
+def test_times_alone_and_text_that_is_no_date(value):
+    _, expected, got = both(f"SELECT {value}")
+    assert got == expected
+
+
+@pytest.mark.parametrize("where", ["d > date('2024-01-01')", "date(d) = '2024-02-29'", "date(d) < date('2024-03-31', '-1 month')",
+                                   "d >= date('now', '-100 years')"])
+def test_dates_compare_with_text(where):
+    _, expected, got = both(f"SELECT id FROM v WHERE {where} ORDER BY id")
+    assert got == expected and got

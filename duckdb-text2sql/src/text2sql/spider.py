@@ -350,29 +350,78 @@ def fix_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     return expr, applied
 
 
+_DATE_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M:%S", "datetime": "%Y-%m-%d %H:%M:%S"}
+_STEP = re.compile(r"([+-]?\d+)\s+(second|minute|hour|day|month|year)s?", re.I)
+_START = re.compile(r"start of (day|month|year)", re.I)
+
+
+def _date_modifier(time_: exp.Expression, modifier: exp.Expression) -> exp.Expression | None:
+    """The time after one of SQLite's modifiers; None for those that are not converted, such as 'localtime'."""
+    text = modifier.name.strip() if modifier.is_string else ""
+
+    def start(unit: str) -> exp.Expression:
+        return exp.Anonymous(this="DATE_TRUNC", expressions=[exp.Literal.string(unit), time_.copy()])
+
+    def interval(number: str, unit: str) -> exp.Expression:
+        return exp.Interval(this=exp.Literal.string(str(int(number))), unit=exp.var(unit.upper()))
+
+    if m := _START.fullmatch(text):
+        return start(m[1].lower())
+    if not (m := _STEP.fullmatch(text)):
+        return None
+    if m[2].lower() not in ("month", "year"):
+        return exp.Paren(this=exp.Add(this=time_.copy(), expression=interval(m[1], m[2])))
+    # 31 January plus a month is 2 March in SQLite, 29 February in DuckDB: move the month's first day, then add the rest
+    rest = exp.Paren(this=exp.Sub(this=time_.copy(), expression=start("month")))
+    return exp.Paren(this=exp.Add(this=exp.Add(this=start("month"), expression=interval(m[1], m[2])), expression=rest))
+
+
 def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
-    """date_function: SQLite's julianday(x) and datetime(x), which DuckDB does not have. x is a text
-    date or 'now' (also the default), which is in UTC. DuckDB's julian() starts the day at midnight and
-    SQLite's at noon, half a day earlier. Calls with modifiers, such as '+1 day', are left as they are."""
+    """date_function: SQLite's date, time, datetime and julianday, and strftime with modifiers. x is a text
+    date or 'now' (also the default), which is in UTC. The first three give text, as in SQLite, so that they
+    compare with a text column. DuckDB's julian() starts the day at midnight and SQLite's at noon, half a day
+    earlier. Modifiers are converted if they add a whole number of a unit, such as '+1 day', or go to the start
+    of one; calls with others, such as 'localtime', are left as they are."""
     applied: list[str] = []
     timestamp = exp.DataType.build("TIMESTAMP")
-    for call in reversed(list(expr.find_all(exp.Anonymous))):  # inner calls first
-        name, args = call.name.lower(), call.expressions
-        if name not in ("julianday", "datetime") or len(args) > 1:
+    for call in reversed(list(expr.find_all(exp.Anonymous, exp.Date))):  # inner calls first
+        if isinstance(call, exp.Date):  # what sqlglot makes of date(x) without modifiers
+            if call.expressions or call.args.get("zone"):
+                continue
+            name, args = "date", [call.this] if call.this else []
+        else:
+            name, args = call.name.lower(), list(call.expressions)
+        if name == "strftime" and len(args) > 2 and re.fullmatch(r"(%[dHjmMSwY%]|[^%])*", args[0].name) and args[0].is_string:
+            layout = args.pop(0).name
+        elif name in _DATE_FORMATS or name == "julianday":
+            layout = _DATE_FORMATS.get(name)
+        else:
             continue
-        value = args[0] if args else exp.Literal.string("now")
+        value, *modifiers = args or [exp.Literal.string("now")]
         if isinstance(value, exp.Literal) and not value.is_string:  # a day number, not a date
             continue
-        if value.is_string and value.name.lower() == "now":
+        if isinstance(value, exp.AtTimeZone) or value.is_string and value.name.lower() == "now":
             time_ = exp.Anonymous(this="MAKE_TIMESTAMP", expressions=[
                 exp.Anonymous(this="EPOCH_US", expressions=[exp.Anonymous(this="NOW")])])
         else:
             time_ = exp.TryCast(this=value.copy(), to=timestamp.copy())
+            if name == "time":  # '10:20' alone is a time too
+                alone = exp.DPipe(this=exp.Literal.string("2000-01-01 "), expression=exp.Nullif(
+                    this=value.copy(), expression=exp.Literal.string("")), safe=True)
+                time_ = exp.Coalesce(this=time_, expressions=[exp.TryCast(this=alone, to=timestamp.copy())])
+        for modifier in modifiers:
+            time_ = _date_modifier(time_, modifier)
+            if time_ is None:
+                break
+        if time_ is None:
+            continue
         if name == "julianday":
             new = exp.Paren(this=exp.Sub(this=exp.Anonymous(this="JULIAN", expressions=[time_]),
                                          expression=exp.Literal.number("0.5")))
         else:
-            new = exp.TimeToStr(this=time_, format=exp.Literal.string("%Y-%m-%d %H:%M:%S"))
+            new = exp.TimeToStr(this=time_, format=exp.Literal.string(layout))
+        if call is expr:
+            expr = new
         call.replace(new)
         applied = ["date_function"]
     return expr, applied
