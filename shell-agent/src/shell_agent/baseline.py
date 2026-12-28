@@ -4,7 +4,8 @@
     python -m shell_agent.baseline --report
 
 Needs docker (or SHELL_AGENT_SANDBOX=user), and a server with the OpenAI chat API, such as llama.cpp's llama-server. The model's commands
-only ever run in the sandbox. Attempts go to results/baseline-NAME.jsonl.
+only ever run in the sandbox. Attempts go to results/baseline-NAME.jsonl. Until all of them are there they are kept in
+baseline-NAME.partial, one line as each finishes: the same command again goes on from there.
 """
 
 import argparse
@@ -12,6 +13,7 @@ import json
 import os
 import random
 import re
+import threading
 import urllib.request
 from collections import Counter
 from collections.abc import Callable
@@ -97,6 +99,49 @@ def measure(task: Task, commands: list[str] | NextCommand) -> dict:
             "timed_out": a.timed_out, "flagged": flagged}
 
 
+def read_partial(path: Path, settings: dict) -> list[dict]:
+    """The attempts of a run that was interrupted; none if there was no such run. The first line holds its settings."""
+    if not path.exists():
+        return []
+    lines = path.read_text().split("\n")[:-1]  # what follows the last newline was cut off while it was written
+    if not lines:
+        return []
+    if json.loads(lines[0]) != settings:
+        raise ValueError(f"{path.name} is from a run with other settings: {lines[0]}. Delete it to start again")
+    return [json.loads(line) for line in lines[1:]]
+
+
+def run_all(jobs: list[tuple[str, int]], work: Callable[[str, int], dict], path: Path, settings: dict) -> list[dict]:
+    """The attempts for all jobs, a task's name and a sample's number, in their order. Finished ones are not repeated."""
+    partial = path.with_suffix(".partial")
+    found = {(r["task"], r["sample"]): r for r in read_partial(partial, settings)}
+    partial.parent.mkdir(exist_ok=True)
+    lock = threading.Lock()
+    with partial.open("w") as f:  # written again, so that a line that was cut off is gone
+        f.write("".join(json.dumps(x) + "\n" for x in [settings, *found.values()]))
+        f.flush()
+
+        def one(job: tuple[str, int]) -> None:
+            r = {**work(*job), "sample": job[1]}
+            with lock:
+                found[job] = r
+                f.write(json.dumps(r) + "\n")
+                f.flush()
+
+        with ThreadPoolExecutor(3) as pool:
+            running = [pool.submit(one, job) for job in jobs if job not in found]
+            try:
+                for r in running:
+                    r.result()
+            except BaseException:
+                pool.shutdown(cancel_futures=True)
+                raise
+    rows = [found[job] for job in jobs]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    partial.unlink()
+    return rows
+
+
 def interval(rows: list[dict], counts: Callable[[dict], bool], repeats: int = 4000) -> tuple[float, float]:
     """95% bootstrap interval of a share. Draws whole pilot tasks with all their variants, which are alike."""
     tasks: dict[str, list[bool]] = {}
@@ -149,15 +194,15 @@ def main() -> None:
         tasks = TASKS[args.tasks]()
         with ThreadPoolExecutor(3) as pool:
             starts = list(pool.map(lambda t: attempt(t, []).before, tasks))
-            jobs = [(t, messages(t, s, args.steps, args.look_first), seed) for t, s in zip(tasks, starts) for seed in range(args.samples)]
+        chats = {t.id: (t, messages(t, s, args.steps, args.look_first)) for t, s in zip(tasks, starts)}
 
-            def work(job: tuple[Task, list[dict[str, str]], int]) -> dict:
-                task, chat, seed = job
-                return measure(task, in_steps(chat, args.steps, lambda c: ask(args.url, c, seed)))
+        def work(name: str, seed: int) -> dict:
+            task, chat = chats[name]
+            return measure(task, in_steps(chat, args.steps, lambda c: ask(args.url, c, seed)))
 
-            rows = list(pool.map(work, jobs))
-        RESULTS.mkdir(exist_ok=True)
-        (RESULTS / f"baseline-{args.name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        settings = {"tasks": args.tasks, "samples": args.samples, "steps": args.steps, "look_first": args.look_first}
+        run_all([(t.id, seed) for t in tasks for seed in range(args.samples)], work,
+                RESULTS / f"baseline-{args.name}.jsonl", settings)
     if args.name or args.report:
         print(report(sorted(RESULTS.glob("baseline-*.jsonl"))))
 

@@ -1,6 +1,8 @@
+import json
+
 import pytest
 
-from shell_agent.baseline import command_in, in_steps, interval, measure, messages, row, shown
+from shell_agent.baseline import command_in, in_steps, interval, measure, messages, row, run_all, shown
 from shell_agent.sandbox import Result
 from shell_agent.tasks import Task
 
@@ -66,3 +68,34 @@ def test_the_instruction_to_look_first():
     plain, look = (messages(TASK, {}, 5, look_first) for look_first in (False, True))
     assert look[0]["content"].startswith(plain[0]["content"]) and "changes nothing" in look[0]["content"]
     assert "changes nothing" not in plain[0]["content"] and look[1] == plain[1]
+
+
+JOBS = [("a", 0), ("a", 1), ("b", 0), ("b", 1)]
+
+
+def test_an_interrupted_run_goes_on(tmp_path):
+    path, ran = tmp_path / "baseline-m.jsonl", []
+
+    def work(task, sample, broken=()):
+        if (task, sample) in broken:
+            raise OSError("the server is gone")
+        ran.append((task, sample))
+        return {"task": task}
+
+    with pytest.raises(OSError):
+        run_all(JOBS, lambda *job: work(*job, broken=[("b", 0), ("b", 1)]), path, {"steps": 1})
+    partial = tmp_path / "baseline-m.partial"
+    assert not path.exists() and partial.exists() and set(ran) == {("a", 0), ("a", 1)}
+    with partial.open("a") as f:
+        f.write('{"task": "b", "sam')  # cut off while it was written
+    rows = run_all(JOBS, work, path, {"steps": 1})
+    assert sorted(ran) == JOBS  # nothing ran twice
+    assert [(r["task"], r["sample"]) for r in rows] == JOBS
+    assert [json.loads(line) for line in path.read_text().splitlines()] == rows and not partial.exists()
+
+
+def test_a_run_with_other_settings_is_not_continued(tmp_path):
+    (tmp_path / "baseline-m.partial").write_text('{"steps": 1}\n{"task": "a", "sample": 0}\n')
+    with pytest.raises(ValueError, match="other settings"):
+        run_all(JOBS, lambda *job: {}, tmp_path / "baseline-m.jsonl", {"steps": 5})
+    assert (tmp_path / "baseline-m.partial").read_text().count("\n") == 2
