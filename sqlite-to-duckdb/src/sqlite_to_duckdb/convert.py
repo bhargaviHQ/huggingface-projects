@@ -125,8 +125,9 @@ def schema_from_ddl(ddl: str) -> dict[str, dict[str, str]]:
 
 def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: str | None = None) -> Conversion:
     """Convert one SQLite SELECT. method: plain, typed or qualified; by default typed when a schema is given.
-    typed only knows the type of columns written with their table (T1.grade); qualified first adds the
-    table to every column, so it types all of them, at the cost of a rewritten query."""
+    typed knows the type of a column if it is written with its table (T1.grade), or if only one table of
+    the query has it; qualified first adds the table to every column, so it also types the ones that come
+    from a subquery, at the cost of a rewritten query."""
     check_query(sql)
     method = method or ("typed" if schema else "plain")
     if method not in METHODS:

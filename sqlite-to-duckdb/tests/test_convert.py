@@ -84,12 +84,17 @@ def test_without_rewrites_the_query_is_only_reformatted():
     assert c.sql == "SELECT COUNT(*) FROM singer" and c.rewrites == [] and c.method == "typed"
 
 
-def test_qualified_types_columns_without_a_table():
+def test_columns_without_a_table_have_types():
+    c = convert("SELECT forename FROM drivers WHERE nationality = 9", schema_from_ddl(BIRD))
+    assert c.sql == "SELECT forename FROM drivers WHERE nationality = '9'" and names(c) == ["number_to_text"]
+
+
+def test_qualified_types_columns_of_a_subquery():
     schema = schema_from_ddl(BIRD)
-    sql = "SELECT forename FROM drivers WHERE nationality = 9"
-    assert convert(sql, schema).rewrites == []  # typed: nationality has no table, so no type
+    sql = "SELECT f FROM (SELECT forename AS f, nationality AS x FROM drivers) AS q WHERE x = 9"
+    assert convert(sql, schema).rewrites == []  # typed: x is no column of a table
     c = convert(sql, schema, "qualified")
-    assert "nationality = '9'" in c.sql and [r.name for r in c.rewrites] == ["number_to_text"]
+    assert "x = '9'" in c.sql and names(c) == ["number_to_text"]
 
 
 def test_every_rewrite_has_a_reason():
@@ -269,3 +274,26 @@ def test_casts_to_numbers(value, rewrites):
     c, expected, got = both(f"SELECT {value} FROM v ORDER BY v.id", schema=V)
     assert got == expected and [type(r[0]) for r in got] == [type(r[0]) for r in expected]
     assert names(c) == rewrites
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n/2 FROM v ORDER BY id", "SELECT N/2 FROM V ORDER BY ID", "SELECT sum(n)/count(*) FROM v", "SELECT max(n)/2, id FROM v",
+    "SELECT n/2 AS h FROM v AS a ORDER BY id", "SELECT v.n/2 FROM v ORDER BY id", "SELECT r/2 FROM v ORDER BY id",
+    "SELECT id FROM v AS a WHERE EXISTS (SELECT 1 FROM w WHERE k = n/2) ORDER BY id",  # n is of the outer query
+    "SELECT a.id, k/2 FROM v AS a JOIN w ON k = a.id ORDER BY a.id", "SELECT CAST(r AS INTEGER) FROM v ORDER BY id",
+])
+def test_integers_divide_as_integers(sql):
+    lite, duck = sqlite3.connect(":memory:"), duckdb.connect()
+    for con in (lite.executescript, duck.execute):
+        con(ROWS.replace("REAL", "DOUBLE") + "CREATE TABLE w (k INTEGER); INSERT INTO w VALUES (1), (3);")
+    c = convert(sql, {**V, "w": {"k": "INTEGER"}})
+    expected, got = lite.execute(sql).fetchall(), duck.execute(c.sql).fetchall()
+    assert got == expected and [type(x) for r in got for x in r] == [type(x) for r in expected for x in r]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n / 2 FROM (SELECT r AS n FROM v) AS q", "WITH v AS (SELECT 1.5 AS n) SELECT n / 2 FROM v",
+    "SELECT r AS n FROM v ORDER BY n / 2",
+])
+def test_a_name_that_is_not_the_tables_column_gets_no_type(sql):
+    assert "//" not in convert(sql, V).sql

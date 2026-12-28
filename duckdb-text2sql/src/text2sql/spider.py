@@ -609,6 +609,33 @@ def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[st
     return expr, applied
 
 
+def _name_tables(expr: exp.Expression, schema: dict) -> list[exp.Column]:
+    """Write the table in front of columns that have none, where the schema leaves one choice, and return them.
+    The types of a query need it. A column that may come from a subquery, a WITH or an alias is left alone."""
+    columns = {t.lower(): {c.lower() for c in cols} for t, cols in schema.items()}
+    ctes = {c.alias.lower() for c in expr.find_all(exp.CTE)}
+    named = []
+    for col in list(expr.find_all(exp.Column)):
+        name, select = col.name.lower(), col.find_ancestor(exp.Select)
+        if col.table or isinstance(col.this, exp.Star):
+            continue
+        while select is not None:
+            if any(isinstance(e, exp.Alias) and e.alias.lower() == name for e in select.expressions) \
+                    and not any(col is c for e in select.expressions for c in e.find_all(exp.Column)):
+                break  # perhaps the alias, as in ORDER BY n
+            sources = [s.this for s in [select.args.get("from_"), *(select.args.get("joins") or [])] if s is not None]
+            if not all(isinstance(s, exp.Table) and s.name.lower() in columns.keys() - ctes for s in sources):
+                break
+            found = [s for s in sources if name in columns[s.name.lower()]]
+            if found:
+                if len(found) == 1:
+                    col.set("table", exp.to_identifier(found[0].alias_or_name, quoted=True))
+                    named.append(col)
+                break
+            select = select.find_ancestor(exp.Select)  # a column of the outer query
+    return named
+
+
 def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> str:
     """SQLite -> DuckDB.
 
@@ -641,7 +668,10 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
+        named = _name_tables(expr, schema) if later_fixes and schema and method == "typed" else []
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
+        for col in named:  # only the types were needed
+            col.set("table", None)
         if later_fixes:
             expr, more = fix_casts(expr)
             applied += more

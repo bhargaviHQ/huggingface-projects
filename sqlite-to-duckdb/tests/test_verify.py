@@ -44,9 +44,14 @@ def test_typed_conversion_is_tried_when_plain_fails(db):
     # grade holds 'K', so it stays text in DuckDB. SQLite compares it with 9 as text; DuckDB, given the plain
     # conversion, tries to turn every grade into a number and fails on 'K'
     c = verify("SELECT name FROM singer WHERE grade = 9", *db)
-    # typed does not know the type of a column without its table, so qualified is needed
-    assert c.verdict == "same" and c.tried == ["plain", "typed", "qualified"] and c.conversion.method == "qualified"
+    assert c.verdict == "same" and c.tried == ["plain", "typed"] and c.conversion.method == "typed"
     assert [r.name for r in c.conversion.rewrites] == ["number_to_text"]
+
+
+def test_qualified_conversion_is_tried_last(db):
+    # typed does not know the type of a subquery's column
+    c = verify("SELECT who FROM (SELECT name AS who, grade AS g FROM singer) AS q WHERE g = 9", *db)
+    assert c.verdict == "same" and c.tried == ["plain", "typed", "qualified"] and c.conversion.method == "qualified"
 
 
 def test_text_arithmetic(db):
