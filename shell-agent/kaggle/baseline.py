@@ -1,7 +1,8 @@
 """The baseline on Kaggle: tests the sandbox there, then runs the models on the pilot tasks, or with TASKS=benchmark on all 210.
 
 Put it in one cell of a notebook, with internet on. The CPU is enough: the models run in llama.cpp, from the
-same 4-bit files as on the laptop. Results go to the notebook's output folder after each model.
+same 4-bit files as on the laptop. Results go to the notebook's output folder after each model,
+and if one fails, its attempts so far.
 """
 
 import hashlib
@@ -88,10 +89,12 @@ def baseline(size: str, server: Path, project: Path, env: dict[str, str], sample
             look = ["--look-first"] if os.environ.get("LOOK_FIRST") else []
             name += "-look" if look else ""
             name += "" if tasks == "pilot" else f"-{tasks}"
-            run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples,
-                "--steps", steps, "--tasks", tasks, *look, cwd=project, env=env)
-            if OUT != WORK:
-                shutil.copy(project / f"results/baseline-{name}.jsonl", OUT)
+            try:
+                run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples,
+                    "--steps", steps, "--tasks", tasks, *look, cwd=project, env=env)
+            finally:  # after an error, the attempts so far
+                for kept in (project / "results").glob(f"baseline-{name}.*"):
+                    shutil.copy(kept, OUT)
         finally:
             process.terminate()
     print(f"{size}: {(time.time() - start) / 60:.1f} minutes", flush=True)
