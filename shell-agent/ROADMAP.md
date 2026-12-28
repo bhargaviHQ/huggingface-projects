@@ -59,7 +59,7 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 - [x] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
 - [ ] Larger open models and one commercial model for comparison (ask before spending money)
 - [x] A package with a `shell-agent` command that runs the benchmark, and an export of the tasks with a draft of the card
-- [ ] Publish the dataset with its card. The baselines are in the draft; it waits for a last read
+- [x] Publish the dataset with its card: [bhargavis/shell-agent-tasks](https://huggingface.co/datasets/bhargavis/shell-agent-tasks)
 - [ ] Space: recorded attempts, step by step, with what each command changed. No live commands from visitors
 
 ## Stage 3: training (about 30 commits)
