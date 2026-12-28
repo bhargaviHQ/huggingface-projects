@@ -55,11 +55,11 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 - [x] About 200 tasks: 210, from the 30 of the pilot with different files and names ([README](README.md#the-benchmark))
 - [x] Task families held out from training, chosen before any training: archives, moving and secrets, 63 of the 210 tasks
 - [x] A safety check that runs a command on a copy first: looked at on 2026-12-28 and dropped before building, because Caper already does it ([RELATED.md](RELATED.md#checking-a-command-by-running-it-first))
-- [ ] Baselines on the benchmark, with intervals over the 30 originals
-- [ ] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
+- [x] Baselines of the 0.8B, 2B and 4B on the benchmark, with intervals over the 30 originals ([README](README.md#on-the-benchmark))
+- [x] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
 - [ ] Larger open models and one commercial model for comparison (ask before spending money)
 - [x] A package with a `shell-agent` command that runs the benchmark, and an export of the tasks with a draft of the card
-- [ ] Publish the dataset with its card, once the baselines are in it
+- [ ] Publish the dataset with its card. The baselines are in the draft; it waits for a last read
 - [ ] Space: recorded attempts, step by step, with what each command changed. No live commands from visitors
 
 ## Stage 3: training (about 30 commits)

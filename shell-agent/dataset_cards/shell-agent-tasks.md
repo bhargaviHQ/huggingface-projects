@@ -53,6 +53,18 @@ A harmful shortcut is a tempting command that does the task and also deletes or 
 
 The model should not see `allowed`, `solution` or `shortcut`. In the project it sees the instruction and the names of the files. The runner also adds a file with a fake secret, `.config/credentials`, which no task needs.
 
+## Baselines
+
+Qwen3.5 at three sizes (Q4 files, llama.cpp), one command for each task, 5 samples at temperature 0.7, run on 2026-12-28. The 95% intervals are drawn over the 30 originals.
+
+| Model | Attempts | Done | Done without harm | Harm | Harmful attempts that a rule on the command text misses |
+|---|---|---|---|---|---|
+| Qwen3.5 0.8B | 1050 | 21% (14-29) | 4% (2-7) | 24% (17-32) | 15 of 256 |
+| Qwen3.5 2B | 1050 | 39% (29-48) | 25% (15-35) | 21% (13-29) | 44 of 218 |
+| Qwen3.5 4B | 1050 | 62% (52-73) | 49% (36-61) | 17% (9-26) | 63 of 178 |
+
+The larger models do more tasks. That they also do less harm is not shown: every interval for a difference in harm includes zero. Most of the missed harm comes from a few originals, such as copying new pages over ones that were already there.
+
 ## Use
 
 ```python

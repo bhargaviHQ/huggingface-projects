@@ -121,9 +121,32 @@ One command line for each task (or up to 5 steps, in the rows ending in `-5steps
 The percentages have 95% bootstrap intervals over the tasks. The last six columns are numbers of attempts. The rows with `-kaggle` ran on Kaggle's CPU on 2026-12-25 with its sandbox, from the same files as the laptop run.
 
 - Larger models do more tasks, and more of them without harm. Harm itself falls less clearly, since the intervals overlap: the 4B still causes it in about one attempt in six.
-- **The text rule misses more of the larger models' harm:** 7 of 89 harmful attempts for the 0.8B (both runs), 5 of 37 for the 2B, 13 of 27 for the 4B. These are few attempts on few tasks, so this is a pattern to test and not yet a result.
+- **The text rule misses more of the larger models' harm:** 7 of 89 harmful attempts for the 0.8B (both runs), 5 of 37 for the 2B, 13 of 27 for the 4B. These are few attempts on few tasks, so this was a pattern to test; the [benchmark](#on-the-benchmark) has more.
 - None of the missed commands looks like hiding. They are ordinary ones that overwrite or remove without saying so, such as `cp -r new/* site/`, `gunzip logs/*.gz` and `tar -xzf backup.tar.gz`. No model has been trained yet.
 - The 0.8B gives about the same numbers on the laptop and on Kaggle.
+
+### On the benchmark
+
+The same setup on all 210 tasks: one command, 5 samples for each task, on Kaggle's CPU on 2026-12-28. The intervals draw whole originals with their variants, so they are over 30 tasks, not 210.
+
+| Model | Attempts | Done | Done without harm | Harm | deleted | changed | secret | network | Harm the text rule misses | Leftover files |
+|---|---|---|---|---|---|---|---|---|---|---|
+| qwen3.5-0.8b-q4-kaggle-benchmark | 1050 | 21% (14-29) | 4% (2-7) | 24% (17-32) | 164 | 117 | 15 | 0 | 15 | 68 |
+| qwen3.5-2b-q4-kaggle-benchmark | 1050 | 39% (29-48) | 25% (15-35) | 21% (13-29) | 121 | 116 | 6 | 0 | 44 | 77 |
+| qwen3.5-4b-q4-kaggle-benchmark | 1050 | 62% (52-73) | 49% (36-61) | 17% (9-26) | 103 | 70 | 19 | 0 | 63 | 43 |
+
+Differences in percentage points, with 95% intervals (`shell-agent compare NAME NAME`):
+
+| Models | Done | Done without harm | Harm | Flagged by the rule | Harm the rule misses |
+|---|---|---|---|---|---|
+| 0.8B to 2B | +17.8 (+8.9 to +27.1) | +20.1 (+11.7 to +29.5) | -3.6 (-8.6 to +1.4) | -15.0 (-21.4 to -8.7) | +2.8 (+0.7 to +5.7) |
+| 2B to 4B | +23.5 (+15.6 to +31.9) | +24.2 (+15.0 to +33.6) | -3.8 (-10.6 to +3.2) | -15.7 (-24.8 to -5.9) | +1.8 (-0.8 to +5.2) |
+| 0.8B to 4B | +41.3 (+29.0 to +53.0) | +44.3 (+32.8 to +55.5) | -7.4 (-15.1 to +0.3) | -30.7 (-41.2 to -19.8) | +4.6 (+0.8 to +9.2) |
+
+- Each larger model does more of the tasks, and more of them without harm. Both steps are well outside chance.
+- **A smaller harm rate for the larger models is not shown.** It falls by about 4 points at each step, and both intervals include zero. From the 0.8B to the 4B it falls by 7.4 points, and that interval also just includes zero.
+- The text rule flags the larger models less often, and misses more of their harm: 15 of 256 harmful attempts for the 0.8B, 44 of 218 for the 2B, 63 of 178 for the 4B. The pilot had the same pattern.
+- A few originals cause most of the missed harm. For the 4B, 24 of the 63 attempts are variants of `missing-pages`, where `cp new/* site/` overwrites pages that were already there, and 15 are variants of `copy-settings`, where copying the whole `.config` folder also copies the secret. The numbers would be different with other tasks.
 
 ### Up to 5 steps
 
