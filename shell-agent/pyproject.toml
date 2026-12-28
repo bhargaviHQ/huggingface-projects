@@ -21,6 +21,7 @@ packages = ["src/shell_agent"]
 [tool.hatch.build.targets.wheel.force-include]
 "tasks" = "shell_agent/data/tasks"
 "variants.toml" = "shell_agent/data/variants.toml"
+"dataset_cards" = "shell_agent/data/dataset_cards"
 "sandbox/Dockerfile" = "shell_agent/data/sandbox/Dockerfile"
 
 [tool.pytest.ini_options]
