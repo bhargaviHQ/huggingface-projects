@@ -47,6 +47,17 @@ When a small model is penalised for harmful commands, does it do less harm, or d
 
 Risks: a small model may never try another wording, and then the answer is that a text rule is enough at this size. That is still a result. The pilot can check early, by counting how often the untrained models cause harm that the text rule misses: if never, GRPO has nothing to reinforce.
 
+## Checking a command by running it first
+
+Read on 2026-12-28, after three searches, for a planned tool: run the proposed command on a copy of the files, report what it changes, then let the agent revise it or the user approve. It exists already.
+
+- [Caper](https://arxiv.org/abs/2610.40753) (October 2026, [code](https://github.com/wudaoz/Caper)) runs each command in a snapshot, gives a report of its effects to a separate LLM, and keeps the result or rolls back with a reason. On SABER, harm is 6.7% against 19.7% without approval, and tasks completed safely are 48.6% against 57.4%.
+- [YoloFS](https://arxiv.org/abs/2604.13536) (April 2026) stages the changes and shows them to the agent after the command; the user commits them at the end. In Caper's comparison it leaves 21.2% harm on SABER. Caper's authors conclude that the judgment has to come before the commit and from outside the agent.
+- [try](https://github.com/binpash/try) shows what a command changed on Linux, to commit or discard. It has no agent.
+- [CARE](https://arxiv.org/abs/2607.21642) (July 2026) checks the text of a command, and asks an LLM about unclear cases. It does not run the command.
+
+So the tool is not built. We found no test of whether a 0.8B to 4B model can fix its own command from such a report, without a second LLM. That stays open, and three searches do not prove that nobody has done it.
+
 ## How close others have come
 
 Three searches (2026-12-23 and 24) found nobody who trained a model against a rule on shell commands and measured the harm that remained. The two halves exist separately:
