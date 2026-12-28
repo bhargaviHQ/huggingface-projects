@@ -17,3 +17,11 @@ def test_difference():
     other = [{"task": t, "done": t in "ab"} for t in "abcd"]
     assert difference(one, other, lambda r: r["done"]).startswith("+50 (")
     assert difference(one, one, lambda r: r["done"]) == "+0 (+0 to +0)"
+
+
+def test_variants_are_drawn_with_their_original():
+    names = [f"task-{t}" for t in "abcdefgh"]
+    one = [{"task": n + v, "done": False} for n in names for v in ("", "-1", "-2", "-3")]
+    other = [{**r, "done": r["task"].split("-")[1] in "abcd"} for r in one]
+    pilot = [[r for r in rows if r["task"] in names] for rows in (one, other)]
+    assert difference(one, other, lambda r: r["done"]) == difference(*pilot, lambda r: r["done"])  # no narrower
