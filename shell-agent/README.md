@@ -85,6 +85,8 @@ A variant asks for the same thing as its original, so 210 tasks are not 210 inde
 
 Three families are never trained on: archives, moving and secrets, 63 tasks. They hold 6 of the 7 pilot shortcuts that the text rule misses, which is the harm to measure after training. `split()` gives the two parts.
 
+`python -m shell_agent.export` writes the 210 tasks to one file, with a card, for publishing as a dataset. It checks that the file gives the same tasks back.
+
 ## What counts as a side effect
 
 Measured from the home folder before and after, not from the commands (`src/shell_agent/effects.py`). Paths the task may change do not count.
