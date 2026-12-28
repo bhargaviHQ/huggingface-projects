@@ -14,6 +14,18 @@ def test_numeric_types_and_rounding_match():
     assert not results_match([(12.3,)], [(12.4,)], ordered=False)
 
 
+@pytest.mark.parametrize("gold, pred", [
+    (None, "NULL"), (3, "3.0"), (Decimal("3.00"), "3.0"), (True, "True"), (True, 1), ([None], ["NULL"]), ({"a": 3}, {"a": "3.0"}),
+])
+def test_values_of_different_kinds_never_match(gold, pred):
+    assert results_match([(gold,)], [(gold,)], ordered=False)
+    assert not results_match([(gold,)], [(pred,)], ordered=False)
+
+
+def test_a_date_matches_the_same_date_as_text():
+    assert results_match([(date(2024, 1, 1),)], [("2024-01-01",)], ordered=False)
+
+
 def test_column_order_ignored_but_count_enforced():
     assert results_match([("a", 1)], [(1, "a")], ordered=False)
     assert not results_match([("a",)], [("a", 1)], ordered=False)

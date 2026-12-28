@@ -3,6 +3,8 @@
 Two results match when they contain the same rows. Rules:
 - numbers compare after rounding to 2 decimals (int 3 == float 3.0 == Decimal('3.00'))
 - dates/timestamps compare by ISO string; a midnight timestamp equals the same date
+- a missing value, a number, a boolean and a text never equal each other: NULL is not the text 'NULL',
+  3 is not the text '3.0' and TRUE is not 1
 - column order and column names are ignored (values within a row are compared as a multiset),
   but the number of columns must match
 - row order matters only when the question asks for an ordering (``ordered=True``)
@@ -24,22 +26,23 @@ Row = tuple[Any, ...]
 
 
 def _norm_value(v: Any) -> str:
+    """The value as text that starts with its kind, so values of different kinds never look the same."""
     if v is None:
-        return "NULL"
+        return "null"
     if isinstance(v, bool):
-        return str(v)
+        return f"bool:{v}"
     if isinstance(v, (int, float, Decimal)):
         f = round(float(v), 2)
-        return repr(0.0 if f == 0 else f)  # avoid "-0.0"
+        return f"number:{0.0 if f == 0 else f!r}"  # avoid "-0.0"
     if isinstance(v, dt.datetime) and v.time() == dt.time(0) and v.tzinfo is None:
-        return v.date().isoformat()  # midnight timestamp == date (e.g. date_trunc output)
+        v = v.date()  # midnight timestamp == date (e.g. date_trunc output)
     if isinstance(v, (dt.datetime, dt.date, dt.time)):
-        return v.isoformat()
+        return f"text:{v.isoformat()}"  # equal to the same date as text
     if isinstance(v, (list, tuple)):
         return "[" + ",".join(_norm_value(x) for x in v) + "]"
     if isinstance(v, dict):
         return "{" + ",".join(f"{k}:{_norm_value(x)}" for k, x in sorted(v.items())) + "}"
-    return str(v)
+    return f"text:{v}"
 
 
 def _norm_row(row: Row) -> tuple[str, ...]:
