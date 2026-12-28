@@ -44,12 +44,12 @@ def by_family(models: dict[str, list[dict]]) -> str:
     return table(["Family", "Pilot tasks", *models], rows)
 
 
-def main() -> None:
-    if len(sys.argv) < 3:
+def main(names: list[str]) -> None:
+    if len(names) < 2:
         sys.exit(__doc__)
-    models = read(sys.argv[1:])
+    models = read(names)
     print(differences(models), "Done / harm / harm the rule misses, in attempts:", by_family(models), sep="\n\n")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

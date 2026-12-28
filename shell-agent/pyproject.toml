@@ -5,6 +5,9 @@ description = "Sandboxed terminal tasks scored on what was done and on what else
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+shell-agent = "shell_agent.cli:main"
+
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3"]
 
