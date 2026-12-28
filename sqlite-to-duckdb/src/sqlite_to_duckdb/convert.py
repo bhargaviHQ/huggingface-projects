@@ -36,6 +36,9 @@ REASONS = {
                    "the single row is dropped.",
     "date_function": "DuckDB has no julianday() or datetime(). julianday becomes julian() minus half a day, because "
                      "SQLite starts the day at noon, and datetime becomes the same text from strftime().",
+    "total_function": "DuckDB has no total(). It is a sum that is 0.0 where SUM is NULL, such as without rows.",
+    "boolean_number": "A comparison is 0 or 1 in SQLite and a boolean in DuckDB, which has no AVG or arithmetic for "
+                      "it, so it is cast to an integer.",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG: the number it starts with, or 0 "
                       "('1988-05-01' is 1988, 'NA' is 0). DuckDB raises an error, so that is written out; parts "
                       "of a date from strftime are always numbers and only get TRY_CAST(... AS DOUBLE).",

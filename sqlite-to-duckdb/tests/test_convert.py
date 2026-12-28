@@ -94,7 +94,7 @@ def test_qualified_types_columns_without_a_table():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
-                            "number_to_text", "bare_column", "comparison_cast"}
+                            "number_to_text", "bare_column", "comparison_cast", "total_function", "boolean_number"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -198,3 +198,33 @@ def test_now_is_utc(value):
 
 def test_date_modifiers_are_left_alone():
     assert names(convert("SELECT datetime(a, '+1 day') FROM t")) == []
+
+
+ROWS = """
+CREATE TABLE v (id INTEGER, n INTEGER, r REAL, d TEXT, s TEXT);
+INSERT INTO v VALUES (1, 7, 1.5, '2024-01-31', '10'), (2, 2, NULL, '2024-02-29 10:20:30', '3.9 kg'),
+                     (3, NULL, -2.5, '2023-12-31', 'x'), (4, -7, 0.75, NULL, NULL);
+"""
+
+
+def both(sql, **options):
+    """The conversion, and the rows of the query in SQLite and of the converted one in DuckDB."""
+    lite, duck = sqlite3.connect(":memory:"), duckdb.connect()
+    lite.executescript(ROWS)
+    duck.execute(ROWS.replace("REAL", "DOUBLE"))
+    c = convert(sql, **options)
+    return c, lite.execute(sql).fetchall(), duck.execute(c.sql).fetchall()
+
+
+@pytest.mark.parametrize("value, name", [
+    ("total(n)", "total_function"), ("total(DISTINCT n)", "total_function"), ("total(r) + 1", "total_function"),
+    ("total(n) FILTER (WHERE n > 99)", "total_function"),
+    ("avg(n > 3)", "boolean_number"), ("sum((n > 3) + 1)", "boolean_number"), ("avg(n IS NULL OR r < 0)", "boolean_number"),
+])
+def test_numbers_that_duckdb_does_not_have(value, name):
+    c, expected, got = both(f"SELECT {value} FROM v")
+    assert got == expected and names(c) == [name]
+
+
+def test_total_without_rows():
+    assert both("SELECT total(n) FROM v WHERE id > 99")[1:] == ([(0.0,)], [(0.0,)])

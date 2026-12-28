@@ -209,6 +209,9 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict, extend_group: bool = T
     return expr, applied
 
 
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
+
+
 def _own_nodes(node: exp.Expression, kinds):
     """Nodes of the given kinds in this SELECT's scope, without looking inside subqueries."""
     for child in node.iter_expressions():
@@ -323,6 +326,30 @@ def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]
     return expr, applied
 
 
+def fix_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """Two things that are numbers in SQLite and not in DuckDB. Needs no types.
+
+    - total_function: total(x) is sum(x) as a decimal number, and 0.0 where sum is NULL.
+    - boolean_number: a comparison is 0 or 1, so avg(a > 3) and (a > 3) + 1 work. DuckDB's booleans only have SUM.
+    """
+    applied: list[str] = []
+    for call in list(expr.find_all(exp.Anonymous)):
+        if call.name.lower() == "total" and len(call.expressions) == 1:
+            total = exp.Sum(this=call.expressions[0].copy())
+            outer = call.parent if isinstance(call.parent, exp.Filter) else call
+            if outer is not call:
+                total = exp.Filter(this=total, expression=outer.expression.copy())
+            outer.replace(exp.cast(exp.Coalesce(this=total, expressions=[exp.Literal.number(0)]), "DOUBLE"))
+            applied = ["total_function"]
+    for node in list(expr.find_all(exp.Avg, *_ARITHMETIC)):
+        for side in [node.this] if isinstance(node, exp.Avg) else [node.this, node.expression]:
+            if isinstance(side.unnest(), (exp.Predicate, exp.Connector, exp.Not)):
+                side.replace(exp.cast(side.unnest().copy(), "INT"))
+                if "boolean_number" not in applied:
+                    applied.append("boolean_number")
+    return expr, applied
+
+
 def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     """date_function: SQLite's julianday(x) and datetime(x), which DuckDB does not have. x is a text
     date or 'now' (also the default), which is in UTC. DuckDB's julian() starts the day at midnight and
@@ -352,7 +379,6 @@ def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]
 
 
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
-_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
 
 def _is_text(node: exp.Expression) -> bool:
@@ -518,7 +544,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -528,7 +554,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     elif later_fixes and like_to_ilike(expr):  # needs no schema
         applied.append("like_to_ilike")
     if later_fixes:
-        for fix in (fix_date_functions, fix_bare_columns, fix_grouped_columns):
+        for fix in (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns):
             expr, more = fix(expr)
             applied += more
     if method == "qualified":
