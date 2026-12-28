@@ -145,7 +145,7 @@ What changed, from `python -m text2sql.analyze_sft` on the predictions files:
 
 - `src/text2sql/schemas.py` builds four deterministic DuckDB databases (ecommerce, flights, hr, web analytics) covering joins, dates, self-joins, recursive hierarchies, and DuckDB `LIST` columns.
 - `evals/baseline_v0.jsonl` holds 50 questions (easy / medium / hard) with reference SQL.
-- A model's SQL is **executed** and its result compared to the reference result (**execution accuracy**). Column names and column order are ignored, numbers are compared to 2 decimals, and row order only matters when the question asks for an ordering.
+- A model's SQL is **executed** and its result compared to the reference result (**execution accuracy**). Column names and column order are ignored, numbers are compared to 2 decimals, a number or a missing value never equals a text, and row order only matters when the question asks for an ordering.
 
 ### Running on CPU (GGUF)
 

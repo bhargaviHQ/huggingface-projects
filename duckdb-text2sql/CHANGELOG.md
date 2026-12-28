@@ -9,6 +9,9 @@
 ### Data
 - `python -m text2sql.bird --text-numbers` rewrites SQLite's implicit conversions between text and numbers and recovers 40 of the 64 BIRD dev questions rejected with a DuckDB error. Off by default: the published BIRD-DuckDB dataset is still v1 (1,389 questions).
 
+### Scoring
+- A missing value no longer equals the text `NULL`, and a number no longer equals the same number as text. No published result changes: none of the 87,233 stored answers that ran is scored differently, apart from 11 that DuckDB now rejects or stops before the comparison.
+
 ### Training
 - Long GRPO runs survive a failed checkpoint push and a hanging query, end themselves after 30 minutes without progress, and refuse to mix with an earlier run's checkpoints. The smoke test covers pushing and resuming.
 - The 400-step run with checkpoints: train reward 0.72 to 0.87, held-out Spider accuracy 67.0% at the start, 70.0% at step 100, 66.3% at step 400; full Spider validation 66.1% to 67.4% (p = 0.24). Results in the README.
