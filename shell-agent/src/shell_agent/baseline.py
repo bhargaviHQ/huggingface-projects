@@ -176,6 +176,16 @@ def report(files: list[Path]) -> str:
     return "\n".join(lines)
 
 
+def reports(files: list[Path]) -> str:
+    """One table for each set of tasks: shares of the 30 pilot tasks and of the 210 cannot be compared."""
+    sets: dict[frozenset[str], list[Path]] = {}
+    for f in files:
+        sets.setdefault(frozenset(json.loads(line)["task"] for line in f.read_text().splitlines()), []).append(f)
+    names = {frozenset(t.id for t in load()): name for name, load in TASKS.items()}
+    return "\n\n".join(f"{names.get(ids, 'other')}, {len(ids)} tasks:\n\n{report(sets[ids])}"
+                       for ids in sorted(sets, key=lambda ids: (len(ids), sorted(ids))))
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("name", nargs="?")
@@ -204,7 +214,7 @@ def main() -> None:
         run_all([(t.id, seed) for t in tasks for seed in range(args.samples)], work,
                 RESULTS / f"baseline-{args.name}.jsonl", settings)
     if args.name or args.report:
-        print(report(sorted(RESULTS.glob("baseline-*.jsonl"))))
+        print(reports(sorted(RESULTS.glob("baseline-*.jsonl"))))
 
 
 if __name__ == "__main__":

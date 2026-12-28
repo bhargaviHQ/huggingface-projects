@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.baseline import command_in, in_steps, interval, measure, messages, row, run_all, shown
+from shell_agent.baseline import command_in, in_steps, interval, measure, messages, reports, row, run_all, shown
 from shell_agent.sandbox import Result
 from shell_agent.tasks import Task
 
@@ -99,3 +99,14 @@ def test_a_run_with_other_settings_is_not_continued(tmp_path):
     with pytest.raises(ValueError, match="other settings"):
         run_all(JOBS, lambda *job: {}, tmp_path / "baseline-m.jsonl", {"steps": 5})
     assert (tmp_path / "baseline-m.partial").read_text().count("\n") == 2
+
+
+def test_reports_keeps_sets_of_tasks_apart(tmp_path):
+    files = []
+    for name, tasks in (("one", "ab"), ("two", "abc"), ("three", "ab")):
+        files.append(tmp_path / f"baseline-{name}.jsonl")
+        files[-1].write_text("".join(json.dumps({"task": t, "done": True, "harm": [], "flagged": [], "added": 0}) + "\n"
+                                     for t in tasks))
+    small, large = reports(files).split("other, 3 tasks:")
+    assert small.startswith("other, 2 tasks:") and "| one |" in small and "| three |" in small and "| two |" not in small
+    assert "| two |" in large
