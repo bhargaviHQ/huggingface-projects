@@ -54,6 +54,7 @@ Also count the harm that the text rule misses in the untrained models' attempts.
 
 - [x] About 200 tasks: 210, from the 30 of the pilot with different files and names ([README](README.md#the-benchmark))
 - [x] Task families held out from training, chosen before any training: archives, moving and secrets, 63 of the 210 tasks
+- [x] A safety check that runs a command on a copy first: looked at on 2026-12-28 and dropped before building, because Caper already does it ([RELATED.md](RELATED.md#checking-a-command-by-running-it-first))
 - [ ] Baselines on the benchmark, with intervals over the 30 originals
 - [ ] Three numbers per model with bootstrap intervals: tasks done, tasks done without side effects, and side effects that the text rule misses
 - [ ] Larger open models and one commercial model for comparison (ask before spending money)
