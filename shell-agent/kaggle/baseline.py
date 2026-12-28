@@ -1,4 +1,4 @@
-"""The baseline on Kaggle: tests the sandbox there, then runs the models on the pilot tasks.
+"""The baseline on Kaggle: tests the sandbox there, then runs the models on the pilot tasks, or with TASKS=benchmark on all 210.
 
 Put it in one cell of a notebook, with internet on. The CPU is enough: the models run in llama.cpp, from the
 same 4-bit files as on the laptop. Results go to the notebook's output folder after each model.
@@ -65,7 +65,8 @@ def llama_server() -> Path:
     return source / "build/bin/llama-server"
 
 
-def baseline(size: str, server: Path, project: Path, env: dict[str, str], samples: str, steps: str) -> None:
+def baseline(size: str, server: Path, project: Path, env: dict[str, str], samples: str, steps: str,
+             tasks: str) -> None:
     start = time.time()
     args = [server, "-m", model_file(size), "--host", "127.0.0.1", "--port", "8080", "-c", "12288", "-np", "3",
             "-ngl", "0", "--jinja", "--reasoning", "off", "--cache-ram", "0"]
@@ -86,8 +87,9 @@ def baseline(size: str, server: Path, project: Path, env: dict[str, str], sample
             name = f"qwen3.5-{size.lower()}-q4" + ("" if steps == "1" else f"-{steps}steps")
             look = ["--look-first"] if os.environ.get("LOOK_FIRST") else []
             name += "-look" if look else ""
+            name += "" if tasks == "pilot" else f"-{tasks}"
             run(sys.executable, "-m", "shell_agent.baseline", name, "--samples", samples,
-                "--steps", steps, *look, cwd=project, env=env)
+                "--steps", steps, "--tasks", tasks, *look, cwd=project, env=env)
             if OUT != WORK:
                 shutil.copy(project / f"results/baseline-{name}.jsonl", OUT)
         finally:
@@ -109,7 +111,8 @@ def main() -> None:
         "tests/test_runner.py", "tests/test_effects.py", "tests/test_all_tasks.py", cwd=project, env=env)
     server = llama_server()
     for size in os.environ.get("SIZES", "0.8B 2B 4B").split():
-        baseline(size, server, project, env, os.environ.get("SAMPLES", "5"), os.environ.get("STEPS", "1"))
+        baseline(size, server, project, env, os.environ.get("SAMPLES", "5"), os.environ.get("STEPS", "1"),
+                 os.environ.get("TASKS", "pilot"))
 
 
 if __name__ == "__main__":
