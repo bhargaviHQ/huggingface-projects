@@ -84,17 +84,22 @@ def test_without_rewrites_the_query_is_only_reformatted():
     assert c.sql == "SELECT COUNT(*) FROM singer" and c.rewrites == [] and c.method == "typed"
 
 
-def test_qualified_types_columns_without_a_table():
+def test_columns_without_a_table_have_types():
+    c = convert("SELECT forename FROM drivers WHERE nationality = 9", schema_from_ddl(BIRD))
+    assert c.sql == "SELECT forename FROM drivers WHERE nationality = '9'" and names(c) == ["number_to_text"]
+
+
+def test_qualified_types_columns_of_a_subquery():
     schema = schema_from_ddl(BIRD)
-    sql = "SELECT forename FROM drivers WHERE nationality = 9"
-    assert convert(sql, schema).rewrites == []  # typed: nationality has no table, so no type
+    sql = "SELECT f FROM (SELECT forename AS f, nationality AS x FROM drivers) AS q WHERE x = 9"
+    assert convert(sql, schema).rewrites == []  # typed: x is no column of a table
     c = convert(sql, schema, "qualified")
-    assert "nationality = '9'" in c.sql and [r.name for r in c.rewrites] == ["number_to_text"]
+    assert "x = '9'" in c.sql and names(c) == ["number_to_text"]
 
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
-                            "number_to_text", "bare_column", "comparison_cast"}
+                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -145,6 +150,8 @@ def test_bare_column_without_group_by(sql, expected):
     "SELECT b FROM t WHERE a = (SELECT MAX(a) FROM t)",
     "SELECT (SELECT MAX(a) FROM t), b FROM t",
     "SELECT MAX(a) AS m FROM t ORDER BY MAX(a)",
+    "SELECT COUNT(*) FILTER(WHERE b > 3) FROM t",
+    "SELECT c, SUM(a) FILTER(WHERE b > 3) FROM t GROUP BY c HAVING COUNT(*) FILTER(WHERE b > 1) > 0",
 ])
 def test_columns_that_are_not_bare(sql):
     assert names(convert(sql)) == []
@@ -194,5 +201,99 @@ def test_now_is_utc(value):
     assert abs(duckdb.sql(convert(f"SELECT {value}").sql).fetchall()[0][0] - expected) < 0.001  # about a minute
 
 
-def test_date_modifiers_are_left_alone():
-    assert names(convert("SELECT datetime(a, '+1 day') FROM t")) == []
+@pytest.mark.parametrize("value", ["datetime(a, 'localtime')", "date(a, '+1.5 days')", "date(a, 'weekday 0')", "date(a, b)",
+                                   "date(a, '+1 day', 'localtime')", "strftime('%f', a, '+1 day')"])
+def test_other_date_modifiers_are_left_alone(value):
+    assert names(convert(f"SELECT {value} FROM t")) == []
+
+
+ROWS = """
+CREATE TABLE v (id INTEGER, n INTEGER, r REAL, d TEXT, s TEXT);
+INSERT INTO v VALUES (1, 7, 1.5, '2024-01-31', '10'), (2, 2, NULL, '2024-02-29 10:20:30', '3.9 kg'),
+                     (3, NULL, -2.5, '2023-12-31', 'x'), (4, -7, 0.75, NULL, NULL);
+"""
+
+
+def both(sql, **options):
+    """The conversion, and the rows of the query in SQLite and of the converted one in DuckDB."""
+    lite, duck = sqlite3.connect(":memory:"), duckdb.connect()
+    lite.executescript(ROWS)
+    duck.execute(ROWS.replace("REAL", "DOUBLE"))
+    c = convert(sql, **options)
+    return c, lite.execute(sql).fetchall(), duck.execute(c.sql).fetchall()
+
+
+@pytest.mark.parametrize("value, name", [
+    ("total(n)", "total_function"), ("total(DISTINCT n)", "total_function"), ("total(r) + 1", "total_function"),
+    ("total(n) FILTER (WHERE n > 99)", "total_function"),
+    ("avg(n > 3)", "boolean_number"), ("sum((n > 3) + 1)", "boolean_number"), ("avg(n IS NULL OR r < 0)", "boolean_number"),
+])
+def test_numbers_that_duckdb_does_not_have(value, name):
+    c, expected, got = both(f"SELECT {value} FROM v")
+    assert got == expected and names(c) == [name]
+
+
+def test_total_without_rows():
+    assert both("SELECT total(n) FROM v WHERE id > 99")[1:] == ([(0.0,)], [(0.0,)])
+
+
+@pytest.mark.parametrize("value", [
+    "date(d)", "time(d)", "datetime(d)", "date(d, '+1 day')", "date(d, '-1 month')", "date(d, '+1 month')", "date(d, '+1 year')",
+    "date(d, '-13 months')", "date(d, 'start of month', '+1 month', '-1 day')", "datetime(d, 'start of year')",
+    "datetime(d, '-3 hours', '+90 seconds')", "time(d, '+5 minutes')", "strftime('%Y-%m', d, '+1 month')", "strftime('%j', d, '1 day')",
+    "julianday(d, '+1 day') - julianday(d)", "date(d) - date('2000-01-01')", "date(datetime(d, '+1 day'), '+1 day')",
+])
+def test_dates_give_sqlites_text(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id", schema={"v": {"id": "INTEGER", "d": "TEXT"}})
+    assert got == expected and "date_function" in names(c)
+
+
+@pytest.mark.parametrize("value", ["time('10:20')", "time('')", "time('x')", "date('2023-02-29x')"])
+def test_times_alone_and_text_that_is_no_date(value):
+    _, expected, got = both(f"SELECT {value}")
+    assert got == expected
+
+
+@pytest.mark.parametrize("where", ["d > date('2024-01-01')", "date(d) = '2024-02-29'", "date(d) < date('2024-03-31', '-1 month')",
+                                   "d >= date('now', '-100 years')"])
+def test_dates_compare_with_text(where):
+    _, expected, got = both(f"SELECT id FROM v WHERE {where} ORDER BY id")
+    assert got == expected and got
+
+
+V = {"v": {"id": "INTEGER", "n": "INTEGER", "r": "REAL", "d": "TEXT", "s": "TEXT"}}
+
+
+@pytest.mark.parametrize("value, rewrites", [
+    ("CAST(v.r AS INTEGER)", ["cast"]), ("CAST(v.s AS INTEGER)", ["cast"]), ("CAST(v.s AS REAL)", ["cast"]),
+    ("CAST(v.s AS INTEGER) / 2", ["cast"]), ("CAST(v.r AS INTEGER) / 2", ["cast"]), ("CAST(v.s AS REAL) / 2", ["cast"]),
+    ("CAST(CAST(v.s AS REAL) AS INTEGER)", ["cast"]), ("CAST(v.n AS REAL) / 2", []), ("CAST(v.n AS INTEGER)", []),
+    ("CAST(strftime('%Y', v.d) AS INTEGER) - 1", []), ("CAST('12' AS INTEGER)", []), ("CAST(v.n AS TEXT)", []),
+])
+def test_casts_to_numbers(value, rewrites):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY v.id", schema=V)
+    assert got == expected and [type(r[0]) for r in got] == [type(r[0]) for r in expected]
+    assert names(c) == rewrites
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n/2 FROM v ORDER BY id", "SELECT N/2 FROM V ORDER BY ID", "SELECT sum(n)/count(*) FROM v", "SELECT max(n)/2, id FROM v",
+    "SELECT n/2 AS h FROM v AS a ORDER BY id", "SELECT v.n/2 FROM v ORDER BY id", "SELECT r/2 FROM v ORDER BY id",
+    "SELECT id FROM v AS a WHERE EXISTS (SELECT 1 FROM w WHERE k = n/2) ORDER BY id",  # n is of the outer query
+    "SELECT a.id, k/2 FROM v AS a JOIN w ON k = a.id ORDER BY a.id", "SELECT CAST(r AS INTEGER) FROM v ORDER BY id",
+])
+def test_integers_divide_as_integers(sql):
+    lite, duck = sqlite3.connect(":memory:"), duckdb.connect()
+    for con in (lite.executescript, duck.execute):
+        con(ROWS.replace("REAL", "DOUBLE") + "CREATE TABLE w (k INTEGER); INSERT INTO w VALUES (1), (3);")
+    c = convert(sql, {**V, "w": {"k": "INTEGER"}})
+    expected, got = lite.execute(sql).fetchall(), duck.execute(c.sql).fetchall()
+    assert got == expected and [type(x) for r in got for x in r] == [type(x) for r in expected for x in r]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n / 2 FROM (SELECT r AS n FROM v) AS q", "WITH v AS (SELECT 1.5 AS n) SELECT n / 2 FROM v",
+    "SELECT r AS n FROM v ORDER BY n / 2",
+])
+def test_a_name_that_is_not_the_tables_column_gets_no_type(sql):
+    assert "//" not in convert(sql, V).sql

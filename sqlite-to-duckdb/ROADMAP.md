@@ -34,6 +34,7 @@ No model and no server: the Space is a static page that runs the Python code in 
 - [x] Bare columns with a GROUP BY: one row per group (99 wrong queries down to 67)
 - [x] Blank text that the database copy turns into NULL: recognised and explained (67 down to 35)
 - [x] `julianday` and `datetime` without modifiers (35 down to 30)
+- [x] Integer division and casts without an error but with another number, date modifiers, `total`, `FILTER` (30 down to 28)
 
 ## Step 4: the Space (done)
 

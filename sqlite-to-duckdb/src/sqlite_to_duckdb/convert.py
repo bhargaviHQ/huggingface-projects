@@ -34,11 +34,18 @@ REASONS = {
                    "min() it takes the column from that row, so the column becomes ARG_MAX_NULL or ARG_MIN_NULL; "
                    "otherwise it takes any row, so it becomes ANY_VALUE, which may pick another one. An ORDER BY on "
                    "the single row is dropped.",
-    "date_function": "DuckDB has no julianday() or datetime(). julianday becomes julian() minus half a day, because "
-                     "SQLite starts the day at noon, and datetime becomes the same text from strftime().",
+    "date_function": "SQLite's date functions return text, and take modifiers such as '+1 day'. DuckDB has no "
+                     "julianday(), datetime() or modifiers. date, time and datetime become the same text from "
+                     "strftime(), modifiers become intervals, and julianday becomes julian() minus half a day, "
+                     "because SQLite starts the day at noon.",
+    "total_function": "DuckDB has no total(). It is a sum that is 0.0 where SUM is NULL, such as without rows.",
+    "boolean_number": "A comparison is 0 or 1 in SQLite and a boolean in DuckDB, which has no AVG or arithmetic for "
+                      "it, so it is cast to an integer.",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG: the number it starts with, or 0 "
                       "('1988-05-01' is 1988, 'NA' is 0). DuckDB raises an error, so that is written out; parts "
                       "of a date from strftime are always numbers and only get TRY_CAST(... AS DOUBLE).",
+    "cast": "SQLite's CAST to an integer cuts off the decimals, and its CAST of a text reads the number the text starts "
+            "with, or 0. DuckDB rounds, and raises an error for text that is not a number.",
     "comparison_cast": "SQLite compares text with a number by reading the text as a number when all of it is one, and "
                        "otherwise as not equal; DuckDB raises an error or fails on the first text that is not a "
                        "number, so one side gets a cast.",
@@ -118,8 +125,9 @@ def schema_from_ddl(ddl: str) -> dict[str, dict[str, str]]:
 
 def convert(sql: str, schema: dict[str, dict[str, str]] | None = None, method: str | None = None) -> Conversion:
     """Convert one SQLite SELECT. method: plain, typed or qualified; by default typed when a schema is given.
-    typed only knows the type of columns written with their table (T1.grade); qualified first adds the
-    table to every column, so it types all of them, at the cost of a rewritten query."""
+    typed knows the type of a column if it is written with its table (T1.grade), or if only one table of
+    the query has it; qualified first adds the table to every column, so it also types the ones that come
+    from a subquery, at the cost of a rewritten query."""
     check_query(sql)
     method = method or ("typed" if schema else "plain")
     if method not in METHODS:

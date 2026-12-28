@@ -151,7 +151,7 @@ TRANSPILE_METHODS = ("plain", "typed", "qualified")
 def _columns_outside_aggregates(node: exp.Expression):
     """Column refs in this SELECT's scope that are not inside an aggregate or a subquery."""
     for child in node.iter_expressions():
-        if isinstance(child, (exp.AggFunc, exp.Select, exp.Subquery)):
+        if isinstance(child, (exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
             continue
         if isinstance(child, exp.Column):
             yield child
@@ -209,6 +209,9 @@ def fix_sqlite_quirks(expr: exp.Expression, schema: dict, extend_group: bool = T
     return expr, applied
 
 
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
+
+
 def _own_nodes(node: exp.Expression, kinds):
     """Nodes of the given kinds in this SELECT's scope, without looking inside subqueries."""
     for child in node.iter_expressions():
@@ -244,7 +247,7 @@ def fix_bare_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
             if isinstance(item, exp.Column) and not isinstance(item.this, exp.Star):
                 item.replace(exp.alias_(aggregate(item), item.this.copy()))  # keeps the column's name
                 changed = True
-            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Select, exp.Subquery)):
+            elif not isinstance(item, (exp.Column, exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
                 for col in list(_columns_outside_aggregates(item)):
                     col.replace(aggregate(col))
                     changed = True
@@ -290,7 +293,7 @@ def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]
             return exp.Anonymous(this=name, expressions=[col.copy(), extreme.this.copy()])
 
         def bare(node: exp.Expression):
-            if is_key(node) or isinstance(node, (exp.AggFunc, exp.Select, exp.Subquery)):
+            if is_key(node) or isinstance(node, (exp.AggFunc, exp.Filter, exp.Select, exp.Subquery)):
                 return
             if isinstance(node, exp.Column):
                 if not isinstance(node.this, exp.Star) and (not node.table or node.table.lower() in tables):
@@ -323,36 +326,108 @@ def fix_grouped_columns(expr: exp.Expression) -> tuple[exp.Expression, list[str]
     return expr, applied
 
 
+def fix_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """Two things that are numbers in SQLite and not in DuckDB. Needs no types.
+
+    - total_function: total(x) is sum(x) as a decimal number, and 0.0 where sum is NULL.
+    - boolean_number: a comparison is 0 or 1, so avg(a > 3) and (a > 3) + 1 work. DuckDB's booleans only have SUM.
+    """
+    applied: list[str] = []
+    for call in list(expr.find_all(exp.Anonymous)):
+        if call.name.lower() == "total" and len(call.expressions) == 1:
+            total = exp.Sum(this=call.expressions[0].copy())
+            outer = call.parent if isinstance(call.parent, exp.Filter) else call
+            if outer is not call:
+                total = exp.Filter(this=total, expression=outer.expression.copy())
+            outer.replace(exp.cast(exp.Coalesce(this=total, expressions=[exp.Literal.number(0)]), "DOUBLE"))
+            applied = ["total_function"]
+    for node in list(expr.find_all(exp.Avg, *_ARITHMETIC)):
+        for side in [node.this] if isinstance(node, exp.Avg) else [node.this, node.expression]:
+            if isinstance(side.unnest(), (exp.Predicate, exp.Connector, exp.Not)):
+                side.replace(exp.cast(side.unnest().copy(), "INT"))
+                if "boolean_number" not in applied:
+                    applied.append("boolean_number")
+    return expr, applied
+
+
+_DATE_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M:%S", "datetime": "%Y-%m-%d %H:%M:%S"}
+_STEP = re.compile(r"([+-]?\d+)\s+(second|minute|hour|day|month|year)s?", re.I)
+_START = re.compile(r"start of (day|month|year)", re.I)
+
+
+def _date_modifier(time_: exp.Expression, modifier: exp.Expression) -> exp.Expression | None:
+    """The time after one of SQLite's modifiers; None for those that are not converted, such as 'localtime'."""
+    text = modifier.name.strip() if modifier.is_string else ""
+
+    def start(unit: str) -> exp.Expression:
+        return exp.Anonymous(this="DATE_TRUNC", expressions=[exp.Literal.string(unit), time_.copy()])
+
+    def interval(number: str, unit: str) -> exp.Expression:
+        return exp.Interval(this=exp.Literal.string(str(int(number))), unit=exp.var(unit.upper()))
+
+    if m := _START.fullmatch(text):
+        return start(m[1].lower())
+    if not (m := _STEP.fullmatch(text)):
+        return None
+    if m[2].lower() not in ("month", "year"):
+        return exp.Paren(this=exp.Add(this=time_.copy(), expression=interval(m[1], m[2])))
+    # 31 January plus a month is 2 March in SQLite, 29 February in DuckDB: move the month's first day, then add the rest
+    rest = exp.Paren(this=exp.Sub(this=time_.copy(), expression=start("month")))
+    return exp.Paren(this=exp.Add(this=exp.Add(this=start("month"), expression=interval(m[1], m[2])), expression=rest))
+
+
 def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
-    """date_function: SQLite's julianday(x) and datetime(x), which DuckDB does not have. x is a text
-    date or 'now' (also the default), which is in UTC. DuckDB's julian() starts the day at midnight and
-    SQLite's at noon, half a day earlier. Calls with modifiers, such as '+1 day', are left as they are."""
+    """date_function: SQLite's date, time, datetime and julianday, and strftime with modifiers. x is a text
+    date or 'now' (also the default), which is in UTC. The first three give text, as in SQLite, so that they
+    compare with a text column. DuckDB's julian() starts the day at midnight and SQLite's at noon, half a day
+    earlier. Modifiers are converted if they add a whole number of a unit, such as '+1 day', or go to the start
+    of one; calls with others, such as 'localtime', are left as they are."""
     applied: list[str] = []
     timestamp = exp.DataType.build("TIMESTAMP")
-    for call in reversed(list(expr.find_all(exp.Anonymous))):  # inner calls first
-        name, args = call.name.lower(), call.expressions
-        if name not in ("julianday", "datetime") or len(args) > 1:
+    for call in reversed(list(expr.find_all(exp.Anonymous, exp.Date))):  # inner calls first
+        if isinstance(call, exp.Date):  # what sqlglot makes of date(x) without modifiers
+            if call.expressions or call.args.get("zone"):
+                continue
+            name, args = "date", [call.this] if call.this else []
+        else:
+            name, args = call.name.lower(), list(call.expressions)
+        if name == "strftime" and len(args) > 2 and re.fullmatch(r"(%[dHjmMSwY%]|[^%])*", args[0].name) and args[0].is_string:
+            layout = args.pop(0).name
+        elif name in _DATE_FORMATS or name == "julianday":
+            layout = _DATE_FORMATS.get(name)
+        else:
             continue
-        value = args[0] if args else exp.Literal.string("now")
+        value, *modifiers = args or [exp.Literal.string("now")]
         if isinstance(value, exp.Literal) and not value.is_string:  # a day number, not a date
             continue
-        if value.is_string and value.name.lower() == "now":
+        if isinstance(value, exp.AtTimeZone) or value.is_string and value.name.lower() == "now":
             time_ = exp.Anonymous(this="MAKE_TIMESTAMP", expressions=[
                 exp.Anonymous(this="EPOCH_US", expressions=[exp.Anonymous(this="NOW")])])
         else:
             time_ = exp.TryCast(this=value.copy(), to=timestamp.copy())
+            if name == "time":  # '10:20' alone is a time too
+                alone = exp.DPipe(this=exp.Literal.string("2000-01-01 "), expression=exp.Nullif(
+                    this=value.copy(), expression=exp.Literal.string("")), safe=True)
+                time_ = exp.Coalesce(this=time_, expressions=[exp.TryCast(this=alone, to=timestamp.copy())])
+        for modifier in modifiers:
+            time_ = _date_modifier(time_, modifier)
+            if time_ is None:
+                break
+        if time_ is None:
+            continue
         if name == "julianday":
             new = exp.Paren(this=exp.Sub(this=exp.Anonymous(this="JULIAN", expressions=[time_]),
                                          expression=exp.Literal.number("0.5")))
         else:
-            new = exp.TimeToStr(this=time_, format=exp.Literal.string("%Y-%m-%d %H:%M:%S"))
+            new = exp.TimeToStr(this=time_, format=exp.Literal.string(layout))
+        if call is expr:
+            expr = new
         call.replace(new)
         applied = ["date_function"]
     return expr, applied
 
 
 _COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
-_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
 
 
 def _is_text(node: exp.Expression) -> bool:
@@ -382,11 +457,16 @@ def _as_text(node: exp.Expression) -> bool:
 _LEADING_NUMBER = r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
 
 
+def _date_part(node: exp.Expression) -> bool:
+    """One part of a date from strftime, such as '%Y': text that is always a number."""
+    return isinstance(node, exp.TimeToStr) and bool(re.fullmatch(r"%\w", node.args["format"].name))
+
+
 def _sqlite_number(node: exp.Expression) -> exp.Expression:
     """The number SQLite reads from a text: its leading number, 0 if it has none, NULL for NULL.
     One part of a date from strftime, such as '%Y', is always a number, so TRY_CAST is enough for it."""
     double = exp.DataType.build("DOUBLE")
-    if isinstance(node, exp.TimeToStr) and re.fullmatch(r"%\w", node.args["format"].name):
+    if _date_part(node):
         return exp.TryCast(this=node.copy(), to=double)
     number = exp.func("REGEXP_EXTRACT", node.copy(), exp.Literal.string(_LEADING_NUMBER), exp.Literal.number(1),
                       dialect="duckdb")
@@ -449,6 +529,33 @@ def _is_numeric(node: exp.Expression) -> bool:
     return node.type is not None and node.type.is_type(*exp.DataType.NUMERIC_TYPES)
 
 
+def fix_casts(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """cast: CAST to a number, where the type of the value is known. SQLite cuts off the decimals and DuckDB rounds;
+    and SQLite reads the number that a text starts with, or 0, where DuckDB raises an error. Runs before
+    fix_text_numbers, so that the numbers it makes have a type."""
+    applied: list[str] = []
+    for node in reversed(list(expr.find_all(exp.Cast))):  # inner casts first
+        value, to_int = node.this, node.to.is_type(*exp.DataType.INTEGER_TYPES)
+        if isinstance(node, exp.TryCast) or not (to_int or node.to.is_type(*exp.DataType.REAL_TYPES)):
+            continue
+        if _is_text(value) and not (value.is_string and _is_number(value.name)) and not _date_part(value):
+            new = _sqlite_number(value)
+            if to_int:
+                digits = exp.func("REGEXP_EXTRACT", value.copy(), exp.Literal.string(r"^\s*([+-]?\d+)"),
+                                  exp.Literal.number(1), dialect="duckdb")
+                whole = exp.Coalesce(this=exp.TryCast(this=digits, to=exp.DataType.build("BIGINT")),
+                                     expressions=[exp.Literal.number(0)])
+                new = exp.Case().when(exp.Not(this=exp.Is(this=value.copy(), expression=exp.Null())), whole)
+        elif to_int and _is_numeric(value) and not _is_int(value):
+            new = exp.Cast(this=exp.Anonymous(this="TRUNC", expressions=[value.copy()]), to=exp.DataType.build("BIGINT"))
+        else:
+            continue
+        new.type = exp.DataType.build("BIGINT" if to_int else "DOUBLE")  # an integer still divides as one
+        node.replace(new)
+        applied = ["cast"]
+    return expr, applied
+
+
 def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     """comparison_cast: text compared with a number where neither side is a number literal
     (fix_text_numbers handles those). DuckDB raises an error, or converts the text and fails on
@@ -502,6 +609,33 @@ def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[st
     return expr, applied
 
 
+def _name_tables(expr: exp.Expression, schema: dict) -> list[exp.Column]:
+    """Write the table in front of columns that have none, where the schema leaves one choice, and return them.
+    The types of a query need it. A column that may come from a subquery, a WITH or an alias is left alone."""
+    columns = {t.lower(): {c.lower() for c in cols} for t, cols in schema.items()}
+    ctes = {c.alias.lower() for c in expr.find_all(exp.CTE)}
+    named = []
+    for col in list(expr.find_all(exp.Column)):
+        name, select = col.name.lower(), col.find_ancestor(exp.Select)
+        if col.table or isinstance(col.this, exp.Star):
+            continue
+        while select is not None:
+            if any(isinstance(e, exp.Alias) and e.alias.lower() == name for e in select.expressions) \
+                    and not any(col is c for e in select.expressions for c in e.find_all(exp.Column)):
+                break  # perhaps the alias, as in ORDER BY n
+            sources = [s.this for s in [select.args.get("from_"), *(select.args.get("joins") or [])] if s is not None]
+            if not all(isinstance(s, exp.Table) and s.name.lower() in columns.keys() - ctes for s in sources):
+                break
+            found = [s for s in sources if name in columns[s.name.lower()]]
+            if found:
+                if len(found) == 1:
+                    col.set("table", exp.to_identifier(found[0].alias_or_name, quoted=True))
+                    named.append(col)
+                break
+            select = select.find_ancestor(exp.Select)  # a column of the outer query
+    return named
+
+
 def transpile(sql: str, method: str = "plain", schema: dict | None = None) -> str:
     """SQLite -> DuckDB.
 
@@ -518,7 +652,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_casts, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -528,13 +662,19 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     elif later_fixes and like_to_ilike(expr):  # needs no schema
         applied.append("like_to_ilike")
     if later_fixes:
-        for fix in (fix_date_functions, fix_bare_columns, fix_grouped_columns):
+        for fix in (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns):
             expr, more = fix(expr)
             applied += more
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
+        named = _name_tables(expr, schema) if later_fixes and schema and method == "typed" else []
         expr = annotate_types(expr, schema=schema, dialect="sqlite")
+        for col in named:  # only the types were needed
+            col.set("table", None)
+        if later_fixes:
+            expr, more = fix_casts(expr)
+            applied += more
         if text_numbers:
             expr, more = fix_text_numbers(expr, sqlite_numbers=later_fixes)
             applied += more
