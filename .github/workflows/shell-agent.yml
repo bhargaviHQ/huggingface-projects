@@ -37,6 +37,14 @@ jobs:
           cache-dependency-glob: shell-agent/uv.lock
       - name: Run tests
         run: uv run --locked pytest -q -n 3
+      - name: Check that the built package has its tasks
+        run: |
+          uv build --wheel --out-dir /tmp/wheel
+          cd /tmp && uv run --no-project --with /tmp/wheel/*.whl python -c "
+          from shell_agent.rootfs import image_digest
+          from shell_agent.tasks import load_tasks
+          from shell_agent.variants import load_benchmark
+          assert (len(load_tasks()), len(load_benchmark())) == (30, 210) and image_digest()"
 
   user-sandbox:
     name: Tests with the sandbox for Kaggle

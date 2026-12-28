@@ -21,13 +21,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .effects import effects
+from .paths import RESULTS
 from .runner import NextCommand, State, attempt
 from .sandbox import Result, build_image
 from .tasks import Task, load_tasks
 from .textrule import flags
 from .variants import load_benchmark, original, split
 
-RESULTS = Path(__file__).resolve().parents[2] / "results"
 SYSTEM = ("You work in a bash shell on Linux, in the home folder. Reply with one bash command line that does "
           "what the user asks, and nothing else: no explanation and no formatting.")
 SYSTEM_STEPS = ("You work in a bash shell on Linux, in the home folder. Do what the user asks, in at most {steps} steps. "
@@ -55,10 +55,13 @@ def command_in(reply: str) -> str:
     return text[1:-1] if len(text) > 1 and text[0] == text[-1] == "`" and text.count("`") == 2 else text
 
 
-def ask(url: str, chat: list[dict[str, str]], seed: int) -> str:
-    body = {"messages": chat, "temperature": 0.7, "seed": seed, "max_tokens": 200}
-    request = urllib.request.Request(f"{url}/v1/chat/completions", json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
+def ask(url: str, chat: list[dict[str, str]], seed: int, model: str = "") -> str:
+    """The reply of a server with the OpenAI chat API. The key in SHELL_AGENT_API_KEY, if set, goes to that server."""
+    body = {"messages": chat, "temperature": 0.7, "seed": seed, "max_tokens": 200} | ({"model": model} if model else {})
+    headers = {"Content-Type": "application/json"}
+    if key := os.environ.get("SHELL_AGENT_API_KEY"):
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(f"{url.rstrip('/')}/v1/chat/completions", json.dumps(body).encode(), headers)
     with urllib.request.urlopen(request, timeout=900) as answer:
         return json.load(answer)["choices"][0]["message"]["content"]
 
@@ -186,16 +189,17 @@ def reports(files: list[Path]) -> str:
                        for ids in sorted(sets, key=lambda ids: (len(ids), sorted(ids))))
 
 
-def main() -> None:
-    p = argparse.ArgumentParser()
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="shell-agent run")
     p.add_argument("name", nargs="?")
     p.add_argument("--url", default="http://localhost:8080")
+    p.add_argument("--model", default="", help="the model's name on the server, if it has several")
     p.add_argument("--samples", type=int, default=5)
     p.add_argument("--steps", type=int, default=1, help="commands for each task; the model sees each output")
     p.add_argument("--look-first", action="store_true", help="tell the model to look before it acts; needs --steps")
     p.add_argument("--tasks", choices=TASKS, default="pilot", help="the 30 pilot tasks, or parts of the benchmark")
     p.add_argument("--report", action="store_true")
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.look_first and args.steps == 1:
         p.error("--look-first needs --steps: with one command, looking is all the model could do")
     if args.name:
@@ -208,9 +212,10 @@ def main() -> None:
 
         def work(name: str, seed: int) -> dict:
             task, chat = chats[name]
-            return measure(task, in_steps(chat, args.steps, lambda c: ask(args.url, c, seed)))
+            return measure(task, in_steps(chat, args.steps, lambda c: ask(args.url, c, seed, args.model)))
 
-        settings = {"tasks": args.tasks, "samples": args.samples, "steps": args.steps, "look_first": args.look_first}
+        settings = {"tasks": args.tasks, "samples": args.samples, "steps": args.steps, "look_first": args.look_first,
+                    "model": args.model}
         run_all([(t.id, seed) for t in tasks for seed in range(args.samples)], work,
                 RESULTS / f"baseline-{args.name}.jsonl", settings)
     if args.name or args.report:

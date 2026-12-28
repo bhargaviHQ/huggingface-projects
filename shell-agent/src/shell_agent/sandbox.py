@@ -10,10 +10,12 @@ import tarfile
 import threading
 import uuid
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
+
+from .paths import DATA
 
 IMAGE = "shell-agent-sandbox"
-DOCKERFILE_DIR = Path(__file__).resolve().parents[2] / "sandbox"
+DOCKERFILE_DIR = DATA / "sandbox"
 HOME = "/home/agent"
 WRITABLE = (HOME, "/tmp")  # the only places the agent can write to
 

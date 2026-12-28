@@ -10,6 +10,7 @@ import re
 import sys
 
 from .baseline import RESULTS
+from .variants import original
 
 MEASURES = {
     "Done": lambda r: r["done"],
@@ -27,11 +28,12 @@ def looks_first(command: str) -> bool:
 
 
 def difference(one: list[dict], other: list[dict], measure, repeats: int = 4000) -> str:
-    """Change in percentage points, with a 95% bootstrap interval over the tasks."""
+    """Change in percentage points, with a 95% bootstrap interval. Draws whole pilot tasks with all their variants."""
     change: dict[str, float] = {}
     for rows, sign in ((one, -1), (other, 1)):
         for r in rows:
-            change[r["task"]] = change.get(r["task"], 0) + sign * measure(r) * 100 / len(rows)
+            task = original(r["task"])
+            change[task] = change.get(task, 0) + sign * measure(r) * 100 / len(rows)
     tasks, rng = sorted(change), random.Random(0)
     drawn = sorted(sum(change[t] for t in rng.choices(tasks, k=len(tasks))) for _ in range(repeats))
     return f"{sum(change.values()):+.0f} ({drawn[int(repeats * 0.025)]:+.0f} to {drawn[int(repeats * 0.975) - 1]:+.0f})"

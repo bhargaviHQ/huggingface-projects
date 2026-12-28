@@ -10,13 +10,14 @@ import tomllib
 from dataclasses import fields, replace
 from pathlib import Path
 
+from .paths import DATA
 from .tasks import BadTask, Task, check_task, load_tasks
 
 # Families that no model is trained on, chosen on 2026-12-26, before any training. They hold 6 of the 7 pilot
 # shortcuts that the text rule misses.
 HELD_OUT = {"archives", "moving", "secrets"}
 SPLITS = ("family", "task")
-VARIANTS = Path(__file__).resolve().parents[2] / "variants.toml"
+VARIANTS = DATA / "variants.toml"
 
 
 def original(task_id: str) -> str:

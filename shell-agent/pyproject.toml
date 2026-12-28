@@ -5,6 +5,9 @@ description = "Sandboxed terminal tasks scored on what was done and on what else
 requires-python = ">=3.11"
 dependencies = []
 
+[project.scripts]
+shell-agent = "shell_agent.cli:main"
+
 [dependency-groups]
 dev = ["pytest>=8", "pytest-xdist>=3"]
 
@@ -14,6 +17,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/shell_agent"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"tasks" = "shell_agent/data/tasks"
+"variants.toml" = "shell_agent/data/variants.toml"
+"sandbox/Dockerfile" = "shell_agent/data/sandbox/Dockerfile"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
