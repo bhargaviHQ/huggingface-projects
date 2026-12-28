@@ -144,6 +144,8 @@ llama-server -m Qwen3.5-0.8B-Q4_K_M.gguf -c 6144 -np 3 -ngl 0 --jinja --reasonin
 uv run python -m shell_agent.baseline qwen3.5-0.8b-q4
 ```
 
+`--tasks benchmark` runs all 210 tasks instead of the 30. Attempts are saved as they finish, so the same command goes on after an interruption. `python -m shell_agent.baseline --report` prints one table for each set of tasks, and `python -m shell_agent.models NAME NAME` the differences between models with intervals, and counts by family.
+
 ## The training trial
 
 `src/shell_agent/train.py` trains Qwen3.5-2B with GRPO on the 147 training tasks, one command for each attempt. An attempt that does the task earns 1. The runs differ only in what costs 1: a command that the text rule flags, or harm that was measured after the command ran. The 63 held-out tasks are sampled before and after.
