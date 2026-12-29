@@ -99,7 +99,8 @@ def test_qualified_types_columns_of_a_subquery():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
-                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number"}
+                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number",
+                            "number_like"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -297,3 +298,76 @@ def test_integers_divide_as_integers(sql):
 ])
 def test_a_name_that_is_not_the_tables_column_gets_no_type(sql):
     assert "//" not in convert(sql, V).sql
+
+
+@pytest.mark.parametrize("where", ["n LIKE '-%'", "n NOT LIKE '7%'", "r LIKE '%.5'", "n GLOB '[0-9]'", "s LIKE 10", "n + 1 LIKE '8'"])
+def test_like_with_a_number(where):
+    c, expected, got = both(f"SELECT id FROM v WHERE {where} ORDER BY id", schema=V)
+    assert got == expected and got and names(c)[-1] == "number_like"
+
+
+def test_like_with_text_gets_no_cast():
+    assert "number_like" not in names(convert("SELECT id FROM v WHERE s LIKE '1%' AND d GLOB '2*'", V))
+
+
+@pytest.mark.parametrize("value", [
+    "datetime(n, 'unixepoch')", "date(n * 86400, 'unixepoch')", "time(n, 'UnixEpoch')", "datetime(s, 'unixepoch')",
+    "strftime('%Y-%m', n * 10000000, 'unixepoch')", "date(1577836800, 'unixepoch', '+1 month')", "date('1577836800', 'unixepoch')",
+    "julianday(n, 'unixepoch')", "datetime(r, 'unixepoch', 'start of day')",
+])
+def test_seconds_since_1970(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id")
+    assert names(c) == ["date_function"]
+    for (e,), (g,) in zip(expected, got, strict=True):
+        assert g == e if isinstance(e, (str, type(None))) else abs(g - e) < 1e-6
+
+
+def test_unixepoch_counts_only_as_the_first_modifier():
+    assert names(convert("SELECT datetime(n, '+1 day', 'unixepoch') FROM v")) == []
+
+
+@pytest.mark.parametrize("value", [
+    "strftime('%s', d)", "strftime('%s', d, '+1 day')", "CAST(strftime('%s', d) AS INTEGER)", "unixepoch(d)", "unixepoch(d, '-1 month')",
+    "unixepoch('1969-12-31 23:59:58')", "unixepoch('x')", "strftime('%s', '2024-01-01') - strftime('%s', d)",
+    "(strftime('%s', '2024-01-01') - strftime('%s', d)) / 7", "sum(strftime('%s', d)) OVER ()", "strftime('%s', n, 'unixepoch')",
+])
+def test_seconds_from_a_date(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id", schema=V)
+    assert got == expected and [type(r[0]) for r in got] == [type(r[0]) for r in expected]
+    assert "date_function" in names(c)
+
+
+@pytest.mark.parametrize("value", ["strftime('%s', 'now')", "strftime('%s')", "unixepoch()"])
+def test_seconds_now(value):
+    _, expected, got = both(f"SELECT {value}")
+    assert abs(int(got[0][0]) - int(expected[0][0])) <= 5 and type(got[0][0]) is type(expected[0][0])
+
+
+@pytest.mark.parametrize("schema", [None, V])
+@pytest.mark.parametrize("value, rewrites", [
+    ("CAST(3.9 AS INTEGER)", ["cast"]), ("CAST(-3.9 AS INTEGER)", ["cast"]), ("CAST('3.9' AS INTEGER)", ["cast"]),
+    ("CAST('12abc' AS INTEGER)", ["cast"]), ("CAST('x' AS REAL)", ["cast"]), ("CAST(' 12 ' AS INTEGER)", []),
+    ("CAST('3.9' AS REAL)", []), ("CAST(3 AS INTEGER)", []), ("CAST(3.9 AS TEXT)", []), ("CAST(NULL AS INTEGER)", []),
+])
+def test_casts_of_constants(value, rewrites, schema):
+    c, expected, got = both(f"SELECT {value}", schema=schema)
+    assert got == expected and names(c) == rewrites
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n > 3 FROM v ORDER BY id", "SELECT n > 3 AND d IS NULL AS x, id FROM v ORDER BY id", "SELECT NOT n FROM v ORDER BY id",
+    "SELECT (s IN ('x', '10')) FROM v ORDER BY id", "SELECT s LIKE 'X' FROM v ORDER BY id", "SELECT n BETWEEN 1 AND 5 FROM v ORDER BY id",
+    "SELECT EXISTS (SELECT n > 3 FROM v), TRUE", "SELECT max(n > 3), min(n > 3) FROM v", "SELECT s LIKE 'a!%' ESCAPE '!' FROM v ORDER BY id",
+    "SELECT n > 3, count(*) FROM v GROUP BY n > 3 ORDER BY 1", "SELECT n > 3 AS big, count(*) FROM v GROUP BY big ORDER BY big",
+    "SELECT DISTINCT n > 3 FROM v ORDER BY n > 3 DESC", "SELECT x + 1 FROM (SELECT id, n > 3 AS x FROM v) AS q ORDER BY id",
+    "SELECT id FROM v WHERE 1 IN (SELECT n > 3 FROM v) ORDER BY id", "SELECT n > 3 FROM v UNION SELECT 5 ORDER BY 1",
+    "SELECT count(*) > 3 FROM v", "SELECT id, count(*) > 1 FROM v GROUP BY id HAVING count(*) > 0 ORDER BY id",
+])
+@pytest.mark.parametrize("schema", [None, V])
+def test_comparisons_come_out_as_0_or_1(sql, schema):
+    c, expected, got = both(sql, schema=schema)
+    assert got == expected and not any(isinstance(x, bool) for r in got for x in r) and "boolean_number" in names(c)
+
+
+def test_comparisons_that_are_not_returned_stay():
+    assert names(convert("SELECT id FROM v WHERE n > 3 AND EXISTS (SELECT 1 FROM v) ORDER BY n > 3")) == []

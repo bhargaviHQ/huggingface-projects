@@ -36,11 +36,11 @@ REASONS = {
                    "the single row is dropped.",
     "date_function": "SQLite's date functions return text, and take modifiers such as '+1 day'. DuckDB has no "
                      "julianday(), datetime() or modifiers. date, time and datetime become the same text from "
-                     "strftime(), modifiers become intervals, and julianday becomes julian() minus half a day, "
-                     "because SQLite starts the day at noon.",
+                     "strftime(), modifiers become intervals, seconds since 1970 become a timestamp, and julianday becomes julian() minus half a day, "
+                     "because SQLite starts the day at noon. unixepoch() and strftime('%s') become epoch().",
     "total_function": "DuckDB has no total(). It is a sum that is 0.0 where SUM is NULL, such as without rows.",
     "boolean_number": "A comparison is 0 or 1 in SQLite and a boolean in DuckDB, which has no AVG or arithmetic for "
-                      "it, so it is cast to an integer.",
+                      "it and is shown as true or false, so it is cast to an integer.",
     "text_to_number": "SQLite reads text as a number in arithmetic, SUM and AVG: the number it starts with, or 0 "
                       "('1988-05-01' is 1988, 'NA' is 0). DuckDB raises an error, so that is written out; parts "
                       "of a date from strftime are always numbers and only get TRY_CAST(... AS DOUBLE).",
@@ -49,6 +49,7 @@ REASONS = {
     "comparison_cast": "SQLite compares text with a number by reading the text as a number when all of it is one, and "
                        "otherwise as not equal; DuckDB raises an error or fails on the first text that is not a "
                        "number, so one side gets a cast.",
+    "number_like": "SQLite's LIKE and GLOB read a number as text. DuckDB has them for text only, so the number is cast.",
     "number_to_text": "SQLite compares a text column with a number as text; DuckDB tries to convert the column to "
                       "a number, so the number is written as a string.",
 }
