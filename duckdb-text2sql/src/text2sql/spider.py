@@ -352,6 +352,7 @@ def fix_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
 
 _DATE_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M:%S", "datetime": "%Y-%m-%d %H:%M:%S"}
 _STEP = re.compile(r"([+-]?\d+)\s+(second|minute|hour|day|month|year)s?", re.I)
+_LAYOUT = re.compile(r"(%[dHjmMSwY%]|[^%])*")  # the parts that mean the same in both
 _START = re.compile(r"start of (day|month|year)", re.I)
 
 
@@ -381,7 +382,8 @@ def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]
     date or 'now' (also the default), which is in UTC. The first three give text, as in SQLite, so that they
     compare with a text column. DuckDB's julian() starts the day at midnight and SQLite's at noon, half a day
     earlier. Modifiers are converted if they add a whole number of a unit, such as '+1 day', or go to the start
-    of one; calls with others, such as 'localtime', are left as they are."""
+    of one, and 'unixepoch' as the first one, which says that x is in seconds since 1970; calls with others, such as
+    'localtime', are left as they are."""
     applied: list[str] = []
     timestamp = exp.DataType.build("TIMESTAMP")
     for call in reversed(list(expr.find_all(exp.Anonymous, exp.Date))):  # inner calls first
@@ -391,16 +393,21 @@ def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]
             name, args = "date", [call.this] if call.this else []
         else:
             name, args = call.name.lower(), list(call.expressions)
-        if name == "strftime" and len(args) > 2 and re.fullmatch(r"(%[dHjmMSwY%]|[^%])*", args[0].name) and args[0].is_string:
+        if name == "strftime" and len(args) > 2 and _LAYOUT.fullmatch(args[0].name) and args[0].is_string:
             layout = args.pop(0).name
         elif name in _DATE_FORMATS or name == "julianday":
             layout = _DATE_FORMATS.get(name)
         else:
             continue
         value, *modifiers = args or [exp.Literal.string("now")]
-        if isinstance(value, exp.Literal) and not value.is_string:  # a day number, not a date
+        if modifiers and modifiers[0].is_string and modifiers[0].name.strip().lower() == "unixepoch":
+            seconds = exp.TryCast(this=value.copy(), to=exp.DataType.build("DOUBLE"))
+            time_ = exp.Anonymous(this="MAKE_TIMESTAMP", expressions=[
+                exp.TryCast(this=exp.Mul(this=seconds, expression=exp.Literal.number(1000000)), to=exp.DataType.build("BIGINT"))])
+            del modifiers[0]
+        elif isinstance(value, exp.Literal) and not value.is_string:  # a day number, not a date
             continue
-        if isinstance(value, exp.AtTimeZone) or value.is_string and value.name.lower() == "now":
+        elif isinstance(value, exp.AtTimeZone) or value.is_string and value.name.lower() == "now":
             time_ = exp.Anonymous(this="MAKE_TIMESTAMP", expressions=[
                 exp.Anonymous(this="EPOCH_US", expressions=[exp.Anonymous(this="NOW")])])
         else:

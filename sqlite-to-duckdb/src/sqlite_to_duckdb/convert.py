@@ -36,7 +36,7 @@ REASONS = {
                    "the single row is dropped.",
     "date_function": "SQLite's date functions return text, and take modifiers such as '+1 day'. DuckDB has no "
                      "julianday(), datetime() or modifiers. date, time and datetime become the same text from "
-                     "strftime(), modifiers become intervals, and julianday becomes julian() minus half a day, "
+                     "strftime(), modifiers become intervals, seconds since 1970 become a timestamp, and julianday becomes julian() minus half a day, "
                      "because SQLite starts the day at noon.",
     "total_function": "DuckDB has no total(). It is a sum that is 0.0 where SUM is NULL, such as without rows.",
     "boolean_number": "A comparison is 0 or 1 in SQLite and a boolean in DuckDB, which has no AVG or arithmetic for "

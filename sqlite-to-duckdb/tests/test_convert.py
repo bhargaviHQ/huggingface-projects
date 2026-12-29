@@ -308,3 +308,19 @@ def test_like_with_a_number(where):
 
 def test_like_with_text_gets_no_cast():
     assert "number_like" not in names(convert("SELECT id FROM v WHERE s LIKE '1%' AND d GLOB '2*'", V))
+
+
+@pytest.mark.parametrize("value", [
+    "datetime(n, 'unixepoch')", "date(n * 86400, 'unixepoch')", "time(n, 'UnixEpoch')", "datetime(s, 'unixepoch')",
+    "strftime('%Y-%m', n * 10000000, 'unixepoch')", "date(1577836800, 'unixepoch', '+1 month')", "date('1577836800', 'unixepoch')",
+    "julianday(n, 'unixepoch')", "datetime(r, 'unixepoch', 'start of day')",
+])
+def test_seconds_since_1970(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id")
+    assert names(c) == ["date_function"]
+    for (e,), (g,) in zip(expected, got, strict=True):
+        assert g == e if isinstance(e, (str, type(None))) else abs(g - e) < 1e-6
+
+
+def test_unixepoch_counts_only_as_the_first_modifier():
+    assert names(convert("SELECT datetime(n, '+1 day', 'unixepoch') FROM v")) == []
