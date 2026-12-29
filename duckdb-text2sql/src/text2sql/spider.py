@@ -378,7 +378,8 @@ def _date_modifier(time_: exp.Expression, modifier: exp.Expression) -> exp.Expre
 
 
 def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
-    """date_function: SQLite's date, time, datetime and julianday, and strftime with modifiers. x is a text
+    """date_function: SQLite's date, time, datetime and julianday, strftime with modifiers, and the seconds since
+    1970 from unixepoch and strftime('%s', x). x is a text
     date or 'now' (also the default), which is in UTC. The first three give text, as in SQLite, so that they
     compare with a text column. DuckDB's julian() starts the day at midnight and SQLite's at noon, half a day
     earlier. Modifiers are converted if they add a whole number of a unit, such as '+1 day', or go to the start
@@ -386,17 +387,25 @@ def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]
     'localtime', are left as they are."""
     applied: list[str] = []
     timestamp = exp.DataType.build("TIMESTAMP")
-    for call in reversed(list(expr.find_all(exp.Anonymous, exp.Date))):  # inner calls first
+    for call in reversed(list(expr.find_all(exp.Anonymous, exp.Date, exp.TimeToStr))):  # inner calls first
         if isinstance(call, exp.Date):  # what sqlglot makes of date(x) without modifiers
             if call.expressions or call.args.get("zone"):
                 continue
             name, args = "date", [call.this] if call.this else []
+        elif isinstance(call, exp.TimeToStr):  # strftime without modifiers: only %s is not in DuckDB
+            if call.args["format"].name != "%s":
+                continue
+            value = call.this.this if isinstance(call.this, exp.TsOrDsToTimestamp) else call.this
+            name, args = "strftime", [call.args["format"], value]
         else:
             name, args = call.name.lower(), list(call.expressions)
-        if name == "strftime" and len(args) > 2 and _LAYOUT.fullmatch(args[0].name) and args[0].is_string:
+        if name == "strftime" and args and args[0].is_string and (
+                args[0].name == "%s" or len(args) > 2 and _LAYOUT.fullmatch(args[0].name)):
             layout = args.pop(0).name
         elif name in _DATE_FORMATS or name == "julianday":
             layout = _DATE_FORMATS.get(name)
+        elif name == "unixepoch":
+            layout = "%s"
         else:
             continue
         value, *modifiers = args or [exp.Literal.string("now")]
@@ -425,6 +434,14 @@ def fix_date_functions(expr: exp.Expression) -> tuple[exp.Expression, list[str]]
         if name == "julianday":
             new = exp.Paren(this=exp.Sub(this=exp.Anonymous(this="JULIAN", expressions=[time_]),
                                          expression=exp.Literal.number("0.5")))
+        elif layout == "%s":
+            whole = exp.Floor(this=exp.Anonymous(this="EPOCH", expressions=[time_]))
+            new = exp.cast(whole, "BIGINT")
+            outer = call.parent
+            while isinstance(outer, exp.Paren):
+                outer = outer.parent
+            if name == "strftime" and not isinstance(outer, (*_ARITHMETIC, exp.Avg, exp.Sum)):  # it is text in SQLite
+                new = exp.cast(new, "TEXT")
         else:
             new = exp.TimeToStr(this=time_, format=exp.Literal.string(layout))
         if call is expr:

@@ -324,3 +324,20 @@ def test_seconds_since_1970(value):
 
 def test_unixepoch_counts_only_as_the_first_modifier():
     assert names(convert("SELECT datetime(n, '+1 day', 'unixepoch') FROM v")) == []
+
+
+@pytest.mark.parametrize("value", [
+    "strftime('%s', d)", "strftime('%s', d, '+1 day')", "CAST(strftime('%s', d) AS INTEGER)", "unixepoch(d)", "unixepoch(d, '-1 month')",
+    "unixepoch('1969-12-31 23:59:58')", "unixepoch('x')", "strftime('%s', '2024-01-01') - strftime('%s', d)",
+    "(strftime('%s', '2024-01-01') - strftime('%s', d)) / 7", "sum(strftime('%s', d)) OVER ()", "strftime('%s', n, 'unixepoch')",
+])
+def test_seconds_from_a_date(value):
+    c, expected, got = both(f"SELECT {value} FROM v ORDER BY id", schema=V)
+    assert got == expected and [type(r[0]) for r in got] == [type(r[0]) for r in expected]
+    assert "date_function" in names(c)
+
+
+@pytest.mark.parametrize("value", ["strftime('%s', 'now')", "strftime('%s')", "unixepoch()"])
+def test_seconds_now(value):
+    _, expected, got = both(f"SELECT {value}")
+    assert abs(int(got[0][0]) - int(expected[0][0])) <= 5 and type(got[0][0]) is type(expected[0][0])
