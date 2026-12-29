@@ -58,6 +58,7 @@ The queries with different rows or a DuckDB error, by cause (from the error mess
 - **`SELECT *` with a `GROUP BY`**: not converted.
 - **Some date modifiers**: `'localtime'`, `'weekday 0'` and fractions such as `'+1.5 days'` are not converted. Whole steps such as `'+1 day'` and `'start of month'` are.
 - **Without a schema**, types are not known: `n / 2` on integers gives a decimal in DuckDB, and `CAST(x AS INTEGER)` rounds.
+- **Values from JSON** come back as text: `json_extract('{"a": 1}', '$.a')` is `'1'` and not 1.
 - **`typeof`, `quote`, `rowid` and `%` on decimals** give another result or fail: DuckDB names its types differently, has no `quote`, counts rows from 0, and keeps the decimals.
 - **Subqueries that return several rows** where SQLite quietly takes the first.
 - **Blank text** has its own row in the first table. SQLite counts `''` in a number column as 0 in averages and as larger than any number; the database copy stores it as NULL. The query is converted correctly, so these are not counted as wrong.
@@ -81,5 +82,7 @@ Each fix measured on the same 9,568 queries, counting different rows and DuckDB 
 | Casts, dates with modifiers, `total`, comparisons used as numbers, `FILTER`, and types for columns without a table | 28 |
 
 In the last row two more queries return the same rows, and a third no longer fails, but its LIMIT cuts through ties, so it cannot be checked. The count fell by two and not three, because one query that SQLite did not finish in time before did so in this run and is counted now. These five problems came from comparing both engines on 130 short queries, and most of them do not occur in Spider or BIRD.
+
+A second comparison, on 195 short queries on 2026-12-29, led to these fixes: `LIKE` and `GLOB` on a number column, dates stored as seconds since 1970 (`'unixepoch'`), `unixepoch()` and `strftime('%s')`, casts of constants such as `CAST(3.9 AS INTEGER)`, and comparisons in the result, such as `SELECT age > 30`, which are 0 or 1 in SQLite. Of the 195 queries, 180 now return the same rows, up from 163. None of the fixes changes a Spider or BIRD query, so the tables above stay the same.
 
 The rewrites after `NOT LIKE` are off in the dataset builds (`later_fixes` in `text2sql.spider.transpile_with_fixes`), so rebuilding Spider-DuckDB and BIRD-DuckDB does not change their queries.
