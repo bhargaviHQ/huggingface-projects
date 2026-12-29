@@ -352,3 +352,22 @@ def test_seconds_now(value):
 def test_casts_of_constants(value, rewrites, schema):
     c, expected, got = both(f"SELECT {value}", schema=schema)
     assert got == expected and names(c) == rewrites
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT n > 3 FROM v ORDER BY id", "SELECT n > 3 AND d IS NULL AS x, id FROM v ORDER BY id", "SELECT NOT n FROM v ORDER BY id",
+    "SELECT (s IN ('x', '10')) FROM v ORDER BY id", "SELECT s LIKE 'X' FROM v ORDER BY id", "SELECT n BETWEEN 1 AND 5 FROM v ORDER BY id",
+    "SELECT EXISTS (SELECT n > 3 FROM v), TRUE", "SELECT max(n > 3), min(n > 3) FROM v", "SELECT s LIKE 'a!%' ESCAPE '!' FROM v ORDER BY id",
+    "SELECT n > 3, count(*) FROM v GROUP BY n > 3 ORDER BY 1", "SELECT n > 3 AS big, count(*) FROM v GROUP BY big ORDER BY big",
+    "SELECT DISTINCT n > 3 FROM v ORDER BY n > 3 DESC", "SELECT x + 1 FROM (SELECT id, n > 3 AS x FROM v) AS q ORDER BY id",
+    "SELECT id FROM v WHERE 1 IN (SELECT n > 3 FROM v) ORDER BY id", "SELECT n > 3 FROM v UNION SELECT 5 ORDER BY 1",
+    "SELECT count(*) > 3 FROM v", "SELECT id, count(*) > 1 FROM v GROUP BY id HAVING count(*) > 0 ORDER BY id",
+])
+@pytest.mark.parametrize("schema", [None, V])
+def test_comparisons_come_out_as_0_or_1(sql, schema):
+    c, expected, got = both(sql, schema=schema)
+    assert got == expected and not any(isinstance(x, bool) for r in got for x in r) and "boolean_number" in names(c)
+
+
+def test_comparisons_that_are_not_returned_stay():
+    assert names(convert("SELECT id FROM v WHERE n > 3 AND EXISTS (SELECT 1 FROM v) ORDER BY n > 3")) == []

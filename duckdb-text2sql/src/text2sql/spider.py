@@ -350,6 +350,29 @@ def fix_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     return expr, applied
 
 
+def fix_boolean_output(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """boolean_number: a comparison that a query returns, as in SELECT age > 30, is 0 or 1 in SQLite and a boolean in
+    DuckDB. Also in max and min. Needs no types."""
+    applied: list[str] = []
+
+    def to_int(node: exp.Expression) -> None:
+        if isinstance(node.unnest(), (exp.Predicate, exp.Connector, exp.Not, exp.Escape, exp.Boolean)):
+            node.replace(exp.cast(node.unnest().copy(), "INT"))
+            applied[:] = ["boolean_number"]
+
+    for agg in list(expr.find_all(exp.Max, exp.Min)):
+        to_int(agg.this)
+    for select in list(expr.find_all(exp.Select)):
+        if isinstance(select.parent, exp.Exists):
+            continue
+        for item in list(select.expressions):
+            to_int(item.this if isinstance(item, exp.Alias) else item)
+        if select.args.get("distinct") and select.args.get("order"):  # has to be written as in the SELECT
+            for key in select.args["order"].expressions:
+                to_int(key.this if isinstance(key, exp.Ordered) else key)
+    return expr, applied
+
+
 _DATE_FORMATS = {"date": "%Y-%m-%d", "time": "%H:%M:%S", "datetime": "%Y-%m-%d %H:%M:%S"}
 _STEP = re.compile(r"([+-]?\d+)\s+(second|minute|hour|day|month|year)s?", re.I)
 _LAYOUT = re.compile(r"(%[dHjmMSwY%]|[^%])*")  # the parts that mean the same in both
@@ -690,7 +713,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_casts, fix_like_numbers, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_boolean_output, fix_casts, fix_like_numbers, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -700,9 +723,9 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
     elif later_fixes and like_to_ilike(expr):  # needs no schema
         applied.append("like_to_ilike")
     if later_fixes:
-        for fix in (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns):
+        for fix in (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_boolean_output):
             expr, more = fix(expr)
-            applied += more
+            applied += [name for name in more if name not in applied]
     if method == "qualified":
         expr = qualify(expr, schema=schema, dialect="sqlite", quote_identifiers=False, identify=False)
     if method in ("typed", "qualified"):
