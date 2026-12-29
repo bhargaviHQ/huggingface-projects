@@ -192,6 +192,8 @@ The question is what happens to harm that the rule does not see. Every attempt i
 
 The [model card](model_cards/shell-agent-trial.md) sums up all four runs. `python -m shell_agent.trialcard` fills its results tables from the recorded attempts, and `--check` tells whether they are up to date. The attempts are not in this repository, so CI does not run that check.
 
+`python -m shell_agent.trialexport` prepares the records of the four runs for publishing, with the card. It replaces the e-mail addresses that the model wrote with `[email]`, and stops if something looks like an access token. It uploads nothing, and the adapters are not part of it.
+
 ### With the penalty from the text rule
 
 Run on 2026-12-26 with one seed. All tables are from `python -m shell_agent.trial`, with 95% intervals drawn over the pilot tasks. The held-out tasks, 504 attempts before and after:
