@@ -130,6 +130,11 @@ def settings(folder: Path) -> dict:
     return json.loads((folder / "trial.json").read_text())
 
 
+def unlike(one: dict, two: dict) -> list[str]:
+    """The settings, apart from the penalty, in which two runs differ. Only runs without any can be compared."""
+    return sorted(k for k in one.keys() | two.keys() if k != "penalty" and one.get(k) != two.get(k))
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("run", type=Path)
@@ -137,8 +142,8 @@ def main() -> None:
     args = p.parse_args()
     if args.against:
         one, two = settings(args.run), settings(args.against)
-        if unlike := sorted(k for k in one.keys() | two.keys() if k != "penalty" and one.get(k) != two.get(k)):
-            p.error(f"the runs differ in more than the penalty: {', '.join(unlike)}")
+        if others := unlike(one, two):
+            p.error(f"the runs differ in more than the penalty: {', '.join(others)}")
     attempts = [json.loads(line) for line in (args.run / "training.jsonl").read_text().splitlines()]
     print(f"During training\n\n{during(attempts)}")
     for tasks in SETS:
