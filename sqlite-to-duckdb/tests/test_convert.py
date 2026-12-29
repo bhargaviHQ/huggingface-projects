@@ -341,3 +341,14 @@ def test_seconds_from_a_date(value):
 def test_seconds_now(value):
     _, expected, got = both(f"SELECT {value}")
     assert abs(int(got[0][0]) - int(expected[0][0])) <= 5 and type(got[0][0]) is type(expected[0][0])
+
+
+@pytest.mark.parametrize("schema", [None, V])
+@pytest.mark.parametrize("value, rewrites", [
+    ("CAST(3.9 AS INTEGER)", ["cast"]), ("CAST(-3.9 AS INTEGER)", ["cast"]), ("CAST('3.9' AS INTEGER)", ["cast"]),
+    ("CAST('12abc' AS INTEGER)", ["cast"]), ("CAST('x' AS REAL)", ["cast"]), ("CAST(' 12 ' AS INTEGER)", []),
+    ("CAST('3.9' AS REAL)", []), ("CAST(3 AS INTEGER)", []), ("CAST(3.9 AS TEXT)", []), ("CAST(NULL AS INTEGER)", []),
+])
+def test_casts_of_constants(value, rewrites, schema):
+    c, expected, got = both(f"SELECT {value}", schema=schema)
+    assert got == expected and names(c) == rewrites

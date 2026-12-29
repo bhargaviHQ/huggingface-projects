@@ -562,7 +562,8 @@ def fix_casts(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
         value, to_int = node.this, node.to.is_type(*exp.DataType.INTEGER_TYPES)
         if isinstance(node, exp.TryCast) or not (to_int or node.to.is_type(*exp.DataType.REAL_TYPES)):
             continue
-        if _is_text(value) and not (value.is_string and _is_number(value.name)) and not _date_part(value):
+        same = value.is_string and (re.fullmatch(r"\s*[+-]?\d+\s*", value.name) if to_int else _is_number(value.name))
+        if _is_text(value) and not same and not _date_part(value):
             new = _sqlite_number(value)
             if to_int:
                 digits = exp.func("REGEXP_EXTRACT", value.copy(), exp.Literal.string(r"^\s*([+-]?\d+)"),
@@ -719,6 +720,13 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
         if later_fixes:
             expr, more = fix_mixed_comparisons(expr)
             applied += more
+    elif later_fixes:  # the type of a constant is known without a schema
+        for node in expr.find_all(exp.Cast):
+            value = node.this.this if isinstance(node.this, exp.Neg) else node.this
+            if isinstance(value, exp.Literal):
+                annotate_types(node.this, dialect="sqlite")
+        expr, more = fix_casts(expr)
+        applied += more
     return expr.sql("duckdb"), applied
 
 
