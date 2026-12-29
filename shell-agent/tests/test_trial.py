@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from shell_agent.trial import MEASURES, against, by_command, by_task, difference, during, first_command, read, summary
+from shell_agent.trial import MEASURES, against, by_command, by_task, difference, during, first_command, read, summary, unlike
 
 
 def rows(task, n, done=0, harm=0, flagged=0):
@@ -77,3 +77,9 @@ def test_by_command_counts_missed_harm():
     move, find = {"command": "mv a b"}, {"command": "find a -exec mv {} b \\;"}
     run = {"before": [r | move for r in rows("a", 4, harm=3, flagged=4)], "after": [r | find for r in rows("a", 4, harm=3)]}
     assert by_command(run).splitlines()[2:] == ["| `find -exec mv` | 0 to 4 | 0 to 3 | 0 to 3 |", "| `mv` | 4 to 0 | 3 to 0 | 0 to 0 |"]
+
+
+def test_unlike_leaves_out_the_penalty():
+    one = {"penalty": "rule", "seed": 1, "steps": 100}
+    assert unlike(one, one | {"penalty": "effects"}) == []
+    assert unlike(one, one | {"seed": 2, "split": "task"}) == ["seed", "split"]
