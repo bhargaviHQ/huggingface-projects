@@ -556,6 +556,19 @@ def fix_casts(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     return expr, applied
 
 
+def fix_like_numbers(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
+    """number_like: LIKE and GLOB with a number or a date, such as year LIKE '19%'. SQLite reads it as text; DuckDB
+    has them for text only and raises an error. Needs types."""
+    applied: list[str] = []
+    for node in list(expr.find_all(exp.Like, exp.ILike, exp.Glob)):
+        for side in (node.this, node.expression):
+            if _is_numeric(side) or side.type is not None and side.type.is_type(*exp.DataType.TEMPORAL_TYPES):
+                if not _as_text(side):
+                    side.replace(exp.cast(side.copy(), "TEXT"))
+                applied = ["number_like"]
+    return expr, applied
+
+
 def fix_mixed_comparisons(expr: exp.Expression) -> tuple[exp.Expression, list[str]]:
     """comparison_cast: text compared with a number where neither side is a number literal
     (fix_text_numbers handles those). DuckDB raises an error, or converts the text and fails on
@@ -652,7 +665,7 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
                          text_numbers: bool = False, later_fixes: bool = False) -> tuple[str, list[str]]:
     """Like transpile(), also returning which SQLite-quirk rewrites were applied. text_numbers adds
     fix_text_numbers to the typed and qualified methods. later_fixes adds the rewrites written after
-    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_casts, fix_mixed_comparisons, sqlite_numbers in
+    the datasets were published (fix_numbers, fix_date_functions, fix_bare_columns, fix_grouped_columns, fix_casts, fix_like_numbers, fix_mixed_comparisons, sqlite_numbers in
     fix_text_numbers, and ILIKE without a schema); off by default, so that a rebuild gives the same
     dataset."""
     expr = sqlglot.parse_one(sql, read="sqlite")
@@ -673,8 +686,9 @@ def transpile_with_fixes(sql: str, method: str = "plain", schema: dict | None = 
         for col in named:  # only the types were needed
             col.set("table", None)
         if later_fixes:
-            expr, more = fix_casts(expr)
-            applied += more
+            for fix in (fix_casts, fix_like_numbers):
+                expr, more = fix(expr)
+                applied += more
         if text_numbers:
             expr, more = fix_text_numbers(expr, sqlite_numbers=later_fixes)
             applied += more

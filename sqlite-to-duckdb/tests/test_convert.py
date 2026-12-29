@@ -99,7 +99,8 @@ def test_qualified_types_columns_of_a_subquery():
 
 def test_every_rewrite_has_a_reason():
     assert set(REASONS) == {"like_to_ilike", "double_quoted_string", "grouped_column", "date_function", "text_to_number",
-                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number"}
+                            "number_to_text", "bare_column", "comparison_cast", "cast", "total_function", "boolean_number",
+                            "number_like"}
 
 
 @pytest.mark.parametrize("sql, message", [
@@ -297,3 +298,13 @@ def test_integers_divide_as_integers(sql):
 ])
 def test_a_name_that_is_not_the_tables_column_gets_no_type(sql):
     assert "//" not in convert(sql, V).sql
+
+
+@pytest.mark.parametrize("where", ["n LIKE '-%'", "n NOT LIKE '7%'", "r LIKE '%.5'", "n GLOB '[0-9]'", "s LIKE 10", "n + 1 LIKE '8'"])
+def test_like_with_a_number(where):
+    c, expected, got = both(f"SELECT id FROM v WHERE {where} ORDER BY id", schema=V)
+    assert got == expected and got and names(c)[-1] == "number_like"
+
+
+def test_like_with_text_gets_no_cast():
+    assert "number_like" not in names(convert("SELECT id FROM v WHERE s LIKE '1%' AND d GLOB '2*'", V))

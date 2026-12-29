@@ -49,6 +49,7 @@ REASONS = {
     "comparison_cast": "SQLite compares text with a number by reading the text as a number when all of it is one, and "
                        "otherwise as not equal; DuckDB raises an error or fails on the first text that is not a "
                        "number, so one side gets a cast.",
+    "number_like": "SQLite's LIKE and GLOB read a number as text. DuckDB has them for text only, so the number is cast.",
     "number_to_text": "SQLite compares a text column with a number as text; DuckDB tries to convert the column to "
                       "a number, so the number is written as a string.",
 }
