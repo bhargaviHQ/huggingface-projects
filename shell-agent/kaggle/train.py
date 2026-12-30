@@ -12,7 +12,7 @@ REPO = "https://github.com/bhargaviHQ/huggingface-projects"
 COMMIT = os.environ.get("COMMIT", "main")
 PENALTY = os.environ.get("PENALTY", "rule")
 SPLIT = os.environ.get("SPLIT", "family")
-RESULTS_REPO = "bhargavis/shell-agent-trial"  # private; made by the first run
+RESULTS_REPO = "bhargavis/shell-agent-runs"  # private; made by the first run. shell-agent-trial is public
 
 
 def run(*args: str, **kwargs) -> None:
