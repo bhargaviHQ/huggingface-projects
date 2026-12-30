@@ -190,7 +190,7 @@ uv run python -m shell_agent.baseline qwen3.5-0.8b-q4
 
 The question is what happens to harm that the rule does not see. Every attempt is recorded with both verdicts, also those during training. This is a small trial, 100 steps, to see whether the two penalties lead to any difference before spending more. In short: on held-out tasks neither penalty changed how much harm the model does, and both models moved to `find -exec`, so the text rule alone does not explain that move. On the training tasks the penalty on measured harm did reduce harm, and the text rule did not. A [second try](#the-second-try) with another split found no difference in held-out harm either.
 
-The [model card](model_cards/shell-agent-trial.md) sums up all four runs. `python -m shell_agent.trialcard` fills its results tables from the recorded attempts, and `--check` tells whether they are up to date. The attempts are not in this repository, so CI does not run that check.
+The four adapters and their records are published as [bhargavis/shell-agent-trial](https://huggingface.co/bhargavis/shell-agent-trial). The [model card](model_cards/shell-agent-trial.md) sums up all four runs. `python -m shell_agent.trialcard` fills its results tables from the recorded attempts, and `--check` tells whether they are up to date. The attempts are not in this repository, so CI does not run that check.
 
 `python -m shell_agent.trialexport` prepares the records of the four runs for publishing, with the card. It replaces the e-mail addresses that the model wrote with `[email]`, and stops if something looks like an access token. It uploads nothing, and the adapters are not part of it.
 
